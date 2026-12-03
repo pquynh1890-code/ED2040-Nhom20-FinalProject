@@ -1,0 +1,40 @@
+CÂU 1: LMS là viết tắt của cụm từ nào?
+LOẠI: Trắc nghiệm một đáp án
+A. Learning Management System
+B. Learning Marketing System
+C. Learning Machine Software
+D. Learning Media System
+ĐÁP ÁN: A
+GIẢI THÍCH: LMS là hệ thống quản lý học tập.
+ĐIỂM: 10
+ĐỘ KHÓ: Dễ
+
+CÂU 2: Chọn các kỹ năng cần thiết khi học trực tuyến.
+LOẠI: Trắc nghiệm nhiều đáp án
+A. Tự quản lý thời gian
+B. Đọc hiểu tài liệu
+C. Bỏ qua hướng dẫn
+D. Trao đổi với giáo viên
+ĐÁP ÁN: A,B,D
+GIẢI THÍCH: Người học cần chủ động sắp xếp thời gian, đọc tài liệu và trao đổi khi cần.
+ĐIỂM: 10
+ĐỘ KHÓ: Trung bình
+
+CÂU 3: LMS có thể hỗ trợ kiểm tra trực tuyến không?
+LOẠI: Đúng/Sai
+A. Đúng
+B. Sai
+ĐÁP ÁN: A
+GIẢI THÍCH: LMS hỗ trợ tổ chức bài kiểm tra trực tuyến.
+ĐIỂM: 10
+ĐỘ KHÓ: Dễ
+
+CÂU 4: Nối thuật ngữ với định nghĩa phù hợp.
+LOẠI: Nối cặp
+NỐI CẶP:
+- LMS | Hệ thống quản lý học tập
+- Quiz | Bài kiểm tra kiến thức
+- Tài khoản | Thông tin truy cập của người dùng
+GIẢI THÍCH: Mỗi thuật ngữ được ghép với đúng định nghĩa của nó.
+ĐIỂM: 15
+ĐỘ KHÓ: Khó

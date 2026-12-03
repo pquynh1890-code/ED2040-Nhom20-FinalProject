@@ -1,0 +1,10 @@
+[theme]
+base = "dark"
+primaryColor = "#8C6B26"
+backgroundColor = "#10152B"
+secondaryBackgroundColor = "#171D38"
+textColor = "#F3F0E9"
+font = "sans serif"
+paddingTop = "2rem"
+paddingBottom = "3rem"
+baseRadius = "medium"

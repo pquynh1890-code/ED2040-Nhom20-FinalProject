@@ -1,0 +1,287 @@
+:root {
+  --navy: #10152b;
+  --navy-soft: #171d38;
+  --gold: #d7b76d;
+  --purple: #7763c7;
+  --text: #f3f0e9;
+  --muted: #a6abc2;
+  --line: rgba(215, 183, 109, .2);
+}
+
+.stApp {
+  background:
+    radial-gradient(ellipse at 75% 0%, rgba(87, 67, 151, .2), transparent 38%),
+    linear-gradient(145deg, #10152b 0%, #11162d 58%, #17162d 100%);
+  color: var(--text);
+  font-family: Arial, sans-serif;
+}
+
+h1, h2, h3 {
+  color: var(--text);
+  letter-spacing: -.025em;
+  font-family: "Segoe UI", Arial, sans-serif;
+}
+
+.hero {
+  position: relative;
+  overflow: hidden;
+  padding: clamp(2.2rem, 6vw, 5rem);
+  margin: .2rem 0 2.8rem;
+  border: 1px solid rgba(215, 183, 109, .32);
+  border-radius: 24px;
+  background:
+    radial-gradient(ellipse at 82% 45%, rgba(119, 99, 199, .3), transparent 37%),
+    linear-gradient(115deg, rgba(24, 31, 62, .98), rgba(30, 25, 57, .92));
+  box-shadow: 0 24px 80px rgba(0, 0, 0, .22);
+}
+
+.hero:after {
+  content: "✧";
+  position: absolute;
+  right: 7%;
+  top: 8%;
+  color: rgba(215, 183, 109, .18);
+  font-size: clamp(9rem, 19vw, 17rem);
+  line-height: 1;
+}
+
+.hero-kicker, .hero-badge, .section-heading {
+  color: var(--gold);
+  letter-spacing: .2em;
+  font-size: .72rem;
+  font-weight: 700;
+}
+
+.hero h1 {
+  max-width: 800px;
+  margin: 1.3rem 0 1rem;
+  font-size: clamp(2.3rem, 5vw, 4.25rem);
+  line-height: 1.12;
+}
+
+.hero h1 span {
+  color: var(--gold);
+  white-space: nowrap;
+}
+
+.hero-copy {
+  max-width: 590px;
+  color: #c3c6d6;
+  font-size: 1.06rem;
+  line-height: 1.8;
+}
+
+.hero-badge {
+  display: inline-block;
+  margin-top: 1.35rem;
+  padding: .65rem 1rem;
+  border: 1px solid rgba(215, 183, 109, .4);
+  border-radius: 999px;
+  background: rgba(215, 183, 109, .08);
+}
+
+.section-heading {
+  margin-bottom: 1.15rem;
+}
+
+.auth-kicker {
+  margin-bottom: .75rem;
+  color: var(--gold);
+  font-size: .72rem;
+  font-weight: 700;
+  letter-spacing: .2em;
+}
+
+.st-key-registration_card_student,
+.st-key-registration_card_teacher,
+.st-key-registration_card_activity_organizer {
+  min-height: 190px;
+  border: 1px solid rgba(215, 183, 109, .28);
+  border-radius: 16px;
+  background: linear-gradient(145deg, rgba(31, 38, 72, .9), rgba(23, 28, 54, .82));
+}
+
+.st-key-registration_card_student button,
+.st-key-registration_card_teacher button,
+.st-key-registration_card_activity_organizer button {
+  border-color: rgba(215, 183, 109, .36);
+}
+
+.module-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+  gap: 1rem;
+}
+
+.module-card, .feature-card {
+  min-height: 205px;
+  padding: 1.35rem;
+  border: 1px solid rgba(184, 188, 216, .12);
+  border-radius: 16px;
+  background: linear-gradient(145deg, rgba(31, 38, 72, .9), rgba(23, 28, 54, .82));
+  transition: transform .2s ease, border-color .2s ease;
+}
+
+.module-card:hover, .feature-card:hover {
+  transform: translateY(-3px);
+  border-color: rgba(215, 183, 109, .48);
+}
+
+.module-icon {
+  font-size: 1.8rem;
+}
+
+.module-card h3, .feature-card h3 {
+  margin: .8rem 0 .45rem;
+  font-size: 1.05rem;
+}
+
+.module-card p, .feature-card p {
+  min-height: 2.8rem;
+  color: var(--muted);
+  font-size: .88rem;
+  line-height: 1.6;
+}
+
+.card-foot {
+  margin-top: 1rem;
+  color: var(--gold);
+  font-size: .65rem;
+  font-weight: 700;
+  letter-spacing: .12em;
+}
+
+.card-foot span {
+  float: right;
+  font-size: .9rem;
+}
+
+.welcome-note, .store-banner {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-top: 1.4rem;
+  padding: 1.25rem 1.5rem;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(215, 183, 109, .055);
+}
+
+.note-mark {
+  color: var(--gold);
+  font-size: 1.8rem;
+}
+
+.welcome-note p, .store-banner p {
+  margin: .25rem 0 0;
+  color: var(--muted);
+}
+
+.character-card {
+  padding: 2rem 1.5rem;
+  text-align: center;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: linear-gradient(160deg, #20264a, #171a36);
+}
+
+.character-avatar {
+  display: grid;
+  width: 100px;
+  height: 100px;
+  margin: 0 auto 1rem;
+  place-items: center;
+  border: 1px solid rgba(215, 183, 109, .45);
+  border-radius: 50%;
+  background: rgba(119, 99, 199, .17);
+  font-size: 3.2rem;
+}
+
+.character-rarity, .character-level {
+  color: var(--gold);
+  font-size: .72rem;
+  letter-spacing: .14em;
+}
+
+.character-card p {
+  color: var(--muted);
+}
+
+.character-level strong {
+  margin-left: .4rem;
+  font-size: 1.1rem;
+}
+
+.stat-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 1rem .2rem;
+  border-bottom: 1px solid rgba(184, 188, 216, .12);
+}
+
+.stat-row strong {
+  color: var(--gold);
+}
+
+.quest-card, .store-item {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin: .8rem 0;
+  padding: 1rem 1.2rem;
+  border: 1px solid rgba(184, 188, 216, .14);
+  border-radius: 14px;
+  background: rgba(31, 38, 72, .72);
+}
+
+.quest-number, .quest-reward {
+  color: var(--gold);
+  font-weight: 700;
+}
+
+.quest-content {
+  flex: 1;
+}
+
+.quest-content p, .store-item small {
+  display: block;
+  margin: .25rem 0 0;
+  color: var(--muted);
+}
+
+.quest-status, .coming-soon {
+  color: #b6a8ef;
+  font-size: .68rem;
+  font-weight: 700;
+  letter-spacing: .08em;
+}
+
+.feature-card {
+  min-height: 245px;
+}
+
+.store-gem, .store-item > span {
+  font-size: 2rem;
+}
+
+.store-item {
+  min-height: 95px;
+}
+
+.store-item strong {
+  display: block;
+}
+
+@media (max-width: 640px) {
+  .hero {
+    padding: 2rem 1.4rem;
+  }
+
+  .quest-card {
+    flex-wrap: wrap;
+  }
+
+  .quest-content {
+    min-width: calc(100% - 4rem);
+  }
+}
