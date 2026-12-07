@@ -13,16 +13,19 @@ from pages.modules import (
     home,
     leaderboards,
     knowledge_store,
+    kindness,
     quests,
     quiz_battle,
     rpg,
 )
+from pages.modules.visual_components import render_sidebar_brand
 
 
 ROOT_DIR = Path(__file__).parent
 
 st.set_page_config(
-    page_icon="⚔️",
+    page_title="EDUQUEST · Hành trình tri thức",
+    page_icon=str(ROOT_DIR / "assets" / "visuals" / "brand_mark.png"),
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -50,11 +53,12 @@ if auth_notice:
     del st.session_state["eduquest_auth_notice"]
 
 with st.sidebar:
-    st.markdown("### ⚔️ EDUQUEST")
+    render_sidebar_brand()
     if current_user is not None:
-        st.markdown(f"**{current_user['full_name']}**")
-        st.caption(current_user["email"])
-        st.caption(auth_service.ROLE_LABELS[current_user["role"]])
+        with st.container(key="sidebar_profile"):
+            st.markdown(f"**{current_user['full_name']}**")
+            st.caption(current_user["email"])
+            st.caption(auth_service.ROLE_LABELS[current_user["role"]])
         if st.button("Đăng xuất", icon=":material/logout:", key="eduquest_logout"):
             del st.session_state[auth_service.SESSION_USER_ID_KEY]
             st.rerun()
@@ -69,23 +73,35 @@ home_page = st.Page(
 )
 
 page_sections = {"EDUQUEST": [home_page]}
+home.configure_navigation_pages({})
 
 if current_user is None:
-    page_sections["TÀI KHOẢN"] = [
+    login_page = st.Page(
+        auth_pages.render_login,
+        title="Đăng nhập",
+        icon=":material/login:",
+        help="Đăng nhập bằng email và mật khẩu EDUQUEST.",
+        url_path="login",
+    )
+    registration_page = st.Page(
+        auth_pages.render_registration,
+        title="Đăng ký tài khoản",
+        icon=":material/person_add:",
+        help="Đăng ký Student, Teacher hoặc Activity Organizer.",
+        url_path="register",
+    )
+    page_sections["TÀI KHOẢN"] = [login_page, registration_page]
+    home.configure_navigation_pages(
+        {"login": login_page, "register": registration_page}
+    )
+    page_sections["CHỨNG NHẬN"] = [
         st.Page(
-            auth_pages.render_login,
-            title="Đăng nhập",
-            icon=":material/login:",
-            help="Đăng nhập bằng email và mật khẩu EDUQUEST.",
-            url_path="login",
-        ),
-        st.Page(
-            auth_pages.render_registration,
-            title="Đăng ký tài khoản",
-            icon=":material/person_add:",
-            help="Đăng ký Student, Teacher hoặc Activity Organizer.",
-            url_path="register",
-        ),
+            kindness.render_certificate_verification,
+            title="Xác thực chứng nhận",
+            icon=":material/verified:",
+            help="Kiểm tra chứng nhận điện tử do EDUQUEST phát hành.",
+            url_path="verify-certificate",
+        )
     ]
 else:
     role = current_user["role"]
@@ -176,6 +192,13 @@ else:
             help="Khám phá kho vật phẩm và tri thức EDUQUEST.",
             url_path="knowledge-store",
         ),
+        "kindness": st.Page(
+            kindness.render,
+            title="Kindness Journey",
+            icon=":material/volunteer_activism:",
+            help="Tổ chức hoạt động cộng đồng, đăng ký, điểm danh và xác nhận minh chứng.",
+            url_path="kindness",
+        ),
         "leaderboards": st.Page(
             leaderboards.render,
             title="Leaderboard",
@@ -194,20 +217,24 @@ else:
     allowed_features = {
         "administrator": (
             "classes", "rpg", "quests", "games", "quiz_battle",
-            "knowledge_store", "leaderboards"
+            "knowledge_store", "kindness", "leaderboards"
         ),
         "teacher": (
             "classes", "rpg", "quests", "games", "quiz_battle",
-            "knowledge_store", "leaderboards"
+            "knowledge_store", "kindness", "leaderboards"
         ),
         "activity_organizer": (
-            "rpg", "quests", "games", "knowledge_store", "leaderboards"
+            "rpg", "quests", "games", "quiz_battle",
+            "knowledge_store", "kindness", "leaderboards"
         ),
         "student": (
             "classes", "rpg", "quests", "games", "quiz_battle",
-            "knowledge_store", "leaderboards"
+            "knowledge_store", "kindness", "leaderboards"
         ),
     }
+    home.configure_navigation_pages(
+        {name: feature_pages[name] for name in allowed_features[role]}
+    )
     page_sections["HỌC TẬP"] = [
         feature_pages[name] for name in allowed_features[role]
     ]

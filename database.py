@@ -181,6 +181,9 @@ def initialize_database() -> None:
             import quest_service
 
             quest_service.initialize_schema(connection)
+            import kindness_service
+
+            kindness_service.initialize_schema(connection)
             import quiz_service
 
             quiz_service.initialize_schema(connection)
@@ -193,6 +196,9 @@ def initialize_database() -> None:
             import leaderboard_service
 
             leaderboard_service.initialize_schema(connection)
+            import knowledge_service
+
+            knowledge_service.initialize_schema(connection)
 
 
 _CLASS_CODE_PATTERN = re.compile(r"^[A-Za-z0-9._-]{2,32}$")
@@ -631,7 +637,13 @@ def count_records(table: str) -> int:
         return int(row[0])
 
 
-def create_user(email: str, full_name: str, password_hash: str, role: str) -> int:
+def create_user(
+    administrator_id: int,
+    email: str,
+    full_name: str,
+    password_hash: str,
+    role: str,
+) -> int:
     if role not in USER_ROLES:
         raise ValueError("Unsupported user role.")
     normalized_email = email.strip().casefold()
@@ -640,6 +652,7 @@ def create_user(email: str, full_name: str, password_hash: str, role: str) -> in
         raise ValueError("Email, full name, and password hash are required.")
 
     with _write_connection() as connection:
+        _require_account(connection, administrator_id, ("administrator",))
         cursor = connection.execute(
             """
             INSERT INTO users (email, full_name, password_hash, role)
@@ -893,13 +906,16 @@ def review_registration_request(
         )
 
 
-def update_user_access(user_id: int, role: str, is_active: bool) -> None:
+def update_user_access(
+    administrator_id: int, user_id: int, role: str, is_active: bool
+) -> None:
     if role not in USER_ROLES:
         raise ValueError("Unsupported user role.")
     if not isinstance(is_active, bool):
         raise ValueError("Account status must be a boolean.")
 
     with _write_connection() as connection:
+        _require_account(connection, administrator_id, ("administrator",))
         current_user = connection.execute(
             "SELECT role, is_active, approval_status FROM users WHERE id = ?",
             (user_id,),

@@ -52,6 +52,16 @@ _ACHIEVEMENTS = {
         "Đánh bại Boss trong Quiz Battle.",
         "special",
     ),
+    "kindness_first": (
+        "Mầm tử tế",
+        "Hoàn thành hoạt động cộng đồng đầu tiên.",
+        "special",
+    ),
+    "kindness_10": (
+        "Người gieo điều tốt",
+        "Hoàn thành 10 hoạt động cộng đồng.",
+        "special",
+    ),
 }
 
 
@@ -89,6 +99,15 @@ def evaluate_player_achievements(
             (user_id,),
         ).fetchone()[0]
     )
+    kindness_count = int(
+        connection.execute(
+            """
+            SELECT COUNT(*) FROM kindness_activity_registrations
+            WHERE student_id = ? AND completion_status = 'completed'
+            """,
+            (user_id,),
+        ).fetchone()[0]
+    )
     special_badges = {
         row["badge_key"]
         for row in connection.execute(
@@ -109,6 +128,10 @@ def evaluate_player_achievements(
         eligible.add("game_10")
     if game_count >= 50:
         eligible.add("game_50")
+    if kindness_count >= 1:
+        eligible.add("kindness_first")
+    if kindness_count >= 10:
+        eligible.add("kindness_10")
     if "perfect" in special_badges:
         eligible.add("perfect_score")
     if "dungeon_cleared" in special_badges:

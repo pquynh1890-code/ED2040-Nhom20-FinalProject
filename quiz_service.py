@@ -51,6 +51,8 @@ def initialize_schema(connection: sqlite3.Connection) -> None:
             join_code TEXT NOT NULL UNIQUE,
             status TEXT NOT NULL DEFAULT 'draft'
                 CHECK (status IN ('draft', 'published', 'closed', 'moderated')),
+            is_paused INTEGER NOT NULL DEFAULT 0 CHECK (is_paused IN (0, 1)),
+            paused_at TEXT,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
@@ -73,6 +75,13 @@ def initialize_schema(connection: sqlite3.Connection) -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_quiz_classes_class
             ON quiz_classes(class_id, quiz_id);
+        CREATE TABLE IF NOT EXISTS quiz_events (
+            quiz_id INTEGER NOT NULL REFERENCES quizzes(id) ON DELETE RESTRICT,
+            event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE RESTRICT,
+            PRIMARY KEY (quiz_id, event_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_quiz_events_event
+            ON quiz_events(event_id, quiz_id);
         CREATE TABLE IF NOT EXISTS quiz_questions (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             quiz_id INTEGER NOT NULL REFERENCES quizzes(id) ON DELETE RESTRICT,
@@ -229,6 +238,24 @@ def initialize_schema(connection: sqlite3.Connection) -> None:
             DEFAULT 'medium' CHECK (game_difficulty IN ('easy', 'medium', 'hard'))
             """
         )
+    if "question_difficulty" not in quiz_columns:
+        connection.execute(
+            """
+            ALTER TABLE quizzes ADD COLUMN question_difficulty TEXT NOT NULL
+            DEFAULT 'all' CHECK (
+                question_difficulty IN ('all', 'easy', 'medium', 'hard')
+            )
+            """
+        )
+    if "is_paused" not in quiz_columns:
+        connection.execute(
+            """
+            ALTER TABLE quizzes ADD COLUMN is_paused INTEGER NOT NULL DEFAULT 0
+                CHECK (is_paused IN (0, 1))
+            """
+        )
+    if "paused_at" not in quiz_columns:
+        connection.execute("ALTER TABLE quizzes ADD COLUMN paused_at TEXT")
     connection.execute(
         "CREATE INDEX IF NOT EXISTS idx_quizzes_game_type_status "
         "ON quizzes(game_type, status, created_at DESC)"
@@ -292,13 +319,28 @@ def _unique_code(connection: sqlite3.Connection) -> str:
 def _quiz_for_teacher(
     connection: sqlite3.Connection, teacher_id: int, quiz_id: int
 ) -> sqlite3.Row:
-    _require_account(connection, teacher_id, ("teacher",))
+    actor = _require_account(
+        connection, teacher_id, ("teacher", "activity_organizer")
+    )
     quiz = connection.execute(
         "SELECT * FROM quizzes WHERE id = ? AND teacher_id = ?",
         (quiz_id, teacher_id),
     ).fetchone()
     if quiz is None:
-        raise PermissionError("Teachers can only manage their own quizzes.")
+        raise PermissionError("You can only manage games that you created.")
+    if actor["role"] == "activity_organizer":
+        event = connection.execute(
+            """
+            SELECT e.can_manage_quests
+            FROM quiz_events qe JOIN events e ON e.id = qe.event_id
+            WHERE qe.quiz_id = ? AND e.organizer_id = ?
+            """,
+            (quiz_id, teacher_id),
+        ).fetchone()
+        if event is None or not event["can_manage_quests"]:
+            raise PermissionError(
+                "You are not authorized to manage games for this event."
+            )
     return quiz
 
 
@@ -306,14 +348,55 @@ def _quiz_roster(connection: sqlite3.Connection, quiz_id: int) -> list[sqlite3.R
     return connection.execute(
         """
         SELECT DISTINCT u.id, u.full_name, u.email
-        FROM quiz_classes qc
-        JOIN class_members cm ON cm.class_id = qc.class_id
-        JOIN users u ON u.id = cm.user_id
-        WHERE qc.quiz_id = ? AND u.role = 'student'
+        FROM users u
+        WHERE u.id IN (
+            SELECT cm.user_id
+            FROM quiz_classes qc
+            JOIN class_members cm ON cm.class_id = qc.class_id
+            WHERE qc.quiz_id = ?
+            UNION
+            SELECT em.user_id
+            FROM quiz_events qe
+            JOIN event_members em ON em.event_id = qe.event_id
+            WHERE qe.quiz_id = ?
+        )
+          AND u.role = 'student'
           AND u.is_active = 1 AND u.approval_status = 'approved'
         ORDER BY u.full_name COLLATE NOCASE, u.id
         """,
-        (quiz_id,),
+        (quiz_id, quiz_id),
+    ).fetchall()
+
+
+def _eligible_question_rows(
+    connection: sqlite3.Connection, quiz: sqlite3.Row
+) -> list[sqlite3.Row]:
+    if (
+        quiz["game_type"] == "quiz_battle"
+        and quiz["question_difficulty"] == "all"
+    ):
+        return connection.execute(
+            """
+            SELECT id, position, question_type, options_json, difficulty, points
+            FROM quiz_questions
+            WHERE quiz_id = ?
+            ORDER BY position
+            """,
+            (quiz["id"],),
+        ).fetchall()
+    difficulty = (
+        quiz["question_difficulty"]
+        if quiz["game_type"] == "quiz_battle"
+        else quiz["game_difficulty"]
+    )
+    return connection.execute(
+        """
+        SELECT id, position, question_type, options_json, difficulty, points
+        FROM quiz_questions
+        WHERE quiz_id = ? AND difficulty = ?
+        ORDER BY position
+        """,
+        (quiz["id"], difficulty),
     ).fetchall()
 
 
@@ -338,6 +421,8 @@ def create_quiz(
     boss_health: int = 0,
     game_type: str = "quiz_battle",
     game_difficulty: str = "medium",
+    event_id: int | None = None,
+    question_difficulty: str = "all",
 ) -> int:
     title = _text(title, "Quiz title", 120, required=True)
     description = _text(description, "Description", 3000)
@@ -347,6 +432,8 @@ def create_quiz(
         raise ValueError("Select a valid learning game.")
     if not isinstance(game_difficulty, str) or game_difficulty not in _GAME_DIFFICULTIES:
         raise ValueError("Select a valid game difficulty.")
+    if question_difficulty not in {"all", *_GAME_DIFFICULTIES}:
+        raise ValueError("Select a valid question difficulty.")
     if game_type != "quiz_battle" and mode != "arena":
         raise ValueError("Memory Match and Dungeon Challenge use individual play.")
     if delivery_mode not in _DELIVERY_MODES:
@@ -383,8 +470,14 @@ def create_quiz(
     closes = _normalise_datetime(closes_at, "Closing time")
     if _parse_utc(closes) <= _parse_utc(starts):
         raise ValueError("Closing time must be after opening time.")
-    if not class_ids:
-        raise ValueError("Choose at least one class.")
+    if event_id is not None and (
+        not isinstance(event_id, int) or isinstance(event_id, bool)
+    ):
+        raise ValueError("Choose a valid event.")
+    if not class_ids and event_id is None:
+        raise ValueError("Choose at least one class or event.")
+    if class_ids and event_id is not None:
+        raise ValueError("A game must target either classes or one event.")
     unique_class_ids = list(dict.fromkeys(class_ids))
     if any(
         not isinstance(class_id, int) or isinstance(class_id, bool)
@@ -393,19 +486,44 @@ def create_quiz(
         raise ValueError("Choose valid classes.")
 
     with database._write_connection() as connection:
-        _require_account(connection, teacher_id, ("teacher",))
-        placeholders = ", ".join("?" for _ in unique_class_ids)
-        owned_classes = connection.execute(
-            f"""
-            SELECT id, status FROM classes
-            WHERE teacher_id = ? AND id IN ({placeholders})
-            """,
-            (teacher_id, *unique_class_ids),
-        ).fetchall()
-        if len(owned_classes) != len(unique_class_ids):
-            raise PermissionError("Teachers can only assign quizzes to their own classes.")
-        if any(row["status"] != "open" for row in owned_classes):
-            raise ValueError("Quizzes can only target open classes.")
+        actor = _require_account(
+            connection, teacher_id, ("teacher", "activity_organizer")
+        )
+        if actor["role"] == "teacher":
+            if event_id is not None or not unique_class_ids:
+                raise ValueError("Choose at least one class owned by you.")
+            placeholders = ", ".join("?" for _ in unique_class_ids)
+            owned_classes = connection.execute(
+                f"""
+                SELECT id, status FROM classes
+                WHERE teacher_id = ? AND id IN ({placeholders})
+                """,
+                (teacher_id, *unique_class_ids),
+            ).fetchall()
+            if len(owned_classes) != len(unique_class_ids):
+                raise PermissionError("Teachers can only assign quizzes to their own classes.")
+            if any(row["status"] != "open" for row in owned_classes):
+                raise ValueError("Quizzes can only target open classes.")
+        else:
+            if event_id is None or unique_class_ids:
+                raise ValueError("Choose one event assigned to your organizer account.")
+            event = connection.execute(
+                """
+                SELECT can_manage_quests, can_grant_rewards, status
+                FROM events WHERE id = ? AND organizer_id = ?
+                """,
+                (event_id, teacher_id),
+            ).fetchone()
+            if event is None or not event["can_manage_quests"]:
+                raise PermissionError(
+                    "You are not authorized to create games for this event."
+                )
+            if event["status"] != "open":
+                raise ValueError("This event is closed.")
+            if (xp_reward or gp_reward) and not event["can_grant_rewards"]:
+                raise PermissionError(
+                    "This event does not grant game reward permissions."
+                )
         cursor = connection.execute(
             """
             INSERT INTO quizzes (
@@ -413,8 +531,9 @@ def create_quiz(
                 team_assignment, team_count, feedback_mode, starts_at, closes_at,
                 duration_seconds, seconds_per_question, question_count,
                 max_attempts, xp_reward, gp_reward, boss_health,
-                boss_current_health, join_code, game_type, game_difficulty
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                boss_current_health, join_code, game_type, game_difficulty,
+                question_difficulty
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 teacher_id,
@@ -438,6 +557,7 @@ def create_quiz(
                 _unique_code(connection),
                 game_type,
                 game_difficulty,
+                question_difficulty,
             ),
         )
         quiz_id = int(cursor.lastrowid)
@@ -445,6 +565,11 @@ def create_quiz(
             "INSERT INTO quiz_classes (quiz_id, class_id) VALUES (?, ?)",
             [(quiz_id, class_id) for class_id in unique_class_ids],
         )
+        if event_id is not None:
+            connection.execute(
+                "INSERT INTO quiz_events (quiz_id, event_id) VALUES (?, ?)",
+                (quiz_id, event_id),
+            )
         return quiz_id
 
 
@@ -454,13 +579,24 @@ def list_teacher_classes(teacher_id: int) -> list[sqlite3.Row]:
 
 def list_teacher_quizzes(teacher_id: int) -> list[sqlite3.Row]:
     with database.closing(database.get_connection()) as connection:
-        _require_account(connection, teacher_id, ("teacher",))
+        _require_account(
+            connection, teacher_id, ("teacher", "activity_organizer")
+        )
         return connection.execute(
             """
             SELECT q.*,
-                   (SELECT GROUP_CONCAT(c.name, ', ')
-                    FROM quiz_classes qc JOIN classes c ON c.id = qc.class_id
-                    WHERE qc.quiz_id = q.id) AS class_names,
+                   (SELECT GROUP_CONCAT(target_name, ', ')
+                    FROM (
+                        SELECT c.name AS target_name
+                        FROM quiz_classes qc
+                        JOIN classes c ON c.id = qc.class_id
+                        WHERE qc.quiz_id = q.id
+                        UNION ALL
+                        SELECT e.title AS target_name
+                        FROM quiz_events qe
+                        JOIN events e ON e.id = qe.event_id
+                        WHERE qe.quiz_id = q.id
+                    )) AS class_names,
                    (SELECT COUNT(*) FROM quiz_questions qq
                     WHERE qq.quiz_id = q.id) AS saved_question_count,
                    (SELECT COUNT(*) FROM quiz_attempts a
@@ -785,6 +921,43 @@ def list_teacher_questions(teacher_id: int, quiz_id: int) -> list[sqlite3.Row]:
         ).fetchall()
 
 
+def get_quiz_publish_preview(teacher_id: int, quiz_id: int) -> dict[str, Any]:
+    with database.closing(database.get_connection()) as connection:
+        quiz = _quiz_for_teacher(connection, teacher_id, quiz_id)
+        eligible = _eligible_question_rows(connection, quiz)
+        selected = eligible[: int(quiz["question_count"])]
+        question_type_counts: dict[str, int] = {}
+        pair_count = 0
+        for row in selected:
+            question_type = str(row["question_type"])
+            question_type_counts[question_type] = (
+                question_type_counts.get(question_type, 0) + 1
+            )
+            if question_type == "matching":
+                pair_count += len(json.loads(row["options_json"]).get("left", []))
+            else:
+                pair_count += 1
+        saved_count = int(
+            connection.execute(
+                "SELECT COUNT(*) FROM quiz_questions WHERE quiz_id = ?",
+                (quiz_id,),
+            ).fetchone()[0]
+        )
+        return {
+            "game_type": quiz["game_type"],
+            "game_difficulty": quiz["game_difficulty"],
+            "question_difficulty": quiz["question_difficulty"],
+            "saved_question_count": saved_count,
+            "eligible_question_count": len(eligible),
+            "required_question_count": int(quiz["question_count"]),
+            "selected_question_count": len(selected),
+            "question_type_counts": question_type_counts,
+            "memory_pair_count": pair_count,
+            "questions_ready": len(eligible) >= int(quiz["question_count"])
+            and (quiz["game_type"] != "memory_match" or pair_count <= 30),
+        }
+
+
 def _make_random_teams(
     connection: sqlite3.Connection, quiz: sqlite3.Row, quiz_id: int
 ) -> None:
@@ -819,41 +992,38 @@ def publish_quiz(teacher_id: int, quiz_id: int) -> None:
         quiz = _quiz_for_teacher(connection, teacher_id, quiz_id)
         if quiz["status"] != "draft":
             raise ValueError("Only draft quizzes can be published.")
-        if quiz["game_type"] == "quiz_battle":
-            question_count = int(
-                connection.execute(
-                    "SELECT COUNT(*) FROM quiz_questions WHERE quiz_id = ?",
-                    (quiz_id,),
-                ).fetchone()[0]
-            )
-        else:
-            question_count = int(
-                connection.execute(
-                    """
-                    SELECT COUNT(*) FROM quiz_questions
-                    WHERE quiz_id = ? AND difficulty = ?
-                    """,
-                    (quiz_id, quiz["game_difficulty"]),
-                ).fetchone()[0]
-            )
+        event = connection.execute(
+            """
+            SELECT e.status, e.can_manage_quests, e.can_grant_rewards
+            FROM quiz_events qe JOIN events e ON e.id = qe.event_id
+            WHERE qe.quiz_id = ?
+            """,
+            (quiz_id,),
+        ).fetchone()
+        if event is not None:
+            if event["status"] != "open":
+                raise ValueError("This event is closed.")
+            if not event["can_manage_quests"]:
+                raise PermissionError(
+                    "This event no longer allows its organizer to manage games."
+                )
+            if (quiz["xp_reward"] or quiz["gp_reward"]) and not event["can_grant_rewards"]:
+                raise PermissionError(
+                    "This event no longer allows game rewards."
+                )
+        eligible = _eligible_question_rows(connection, quiz)
+        question_count = len(eligible)
         if question_count < quiz["question_count"]:
             raise ValueError(
-                f"Add at least {quiz['question_count']} questions before publishing."
+                f"Add at least {quiz['question_count']} eligible questions "
+                "for this game and difficulty before publishing."
             )
         if quiz["game_type"] == "memory_match":
-            eligible = connection.execute(
-                """
-                SELECT question_type, options_json FROM quiz_questions
-                WHERE quiz_id = ? AND difficulty = ?
-                ORDER BY position LIMIT ?
-                """,
-                (quiz_id, quiz["game_difficulty"], quiz["question_count"]),
-            ).fetchall()
             pair_count = sum(
                 len(json.loads(row["options_json"]).get("left", []))
                 if row["question_type"] == "matching"
                 else 1
-                for row in eligible
+                for row in eligible[: int(quiz["question_count"])]
             )
             if pair_count > 30:
                 raise ValueError(
@@ -899,11 +1069,72 @@ def set_quiz_status(teacher_id: int, quiz_id: int, status: str) -> None:
         if status == "published" and quiz["status"] != "published":
             raise ValueError("Use the publish workflow to publish a draft quiz.")
         connection.execute(
-            "UPDATE quizzes SET status = ?, updated_at = ? WHERE id = ?",
+            """
+            UPDATE quizzes
+            SET status = ?, is_paused = 0, paused_at = NULL, updated_at = ?
+            WHERE id = ?
+            """,
             (status, _now(), quiz_id),
         )
         if status == "closed":
             _expire_active_attempts(connection, quiz_id)
+
+
+def set_quiz_paused(teacher_id: int, quiz_id: int, paused: bool) -> None:
+    if not isinstance(paused, bool):
+        raise ValueError("Choose whether the game should be paused.")
+    with database._write_connection() as connection:
+        quiz = _quiz_for_teacher(connection, teacher_id, quiz_id)
+        if quiz["status"] != "published":
+            raise ValueError("Only a published game can be paused or resumed.")
+        if bool(quiz["is_paused"]) == paused:
+            return
+        now = datetime.now(timezone.utc)
+        if paused:
+            connection.execute(
+                """
+                UPDATE quizzes
+                SET is_paused = 1, paused_at = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (now.isoformat(), now.isoformat(), quiz_id),
+            )
+            return
+
+        paused_at = _parse_utc(quiz["paused_at"])
+        pause_duration = now - paused_at
+        active_attempts = connection.execute(
+            """
+            SELECT id, deadline_at, question_deadline_at
+            FROM quiz_attempts
+            WHERE quiz_id = ? AND status = 'active'
+            """,
+            (quiz_id,),
+        ).fetchall()
+        for attempt in active_attempts:
+            connection.execute(
+                """
+                UPDATE quiz_attempts
+                SET deadline_at = ?, question_deadline_at = ?
+                WHERE id = ?
+                """,
+                (
+                    (_parse_utc(attempt["deadline_at"]) + pause_duration).isoformat(),
+                    (
+                        _parse_utc(attempt["question_deadline_at"])
+                        + pause_duration
+                    ).isoformat(),
+                    attempt["id"],
+                ),
+            )
+        connection.execute(
+            """
+            UPDATE quizzes
+            SET is_paused = 0, paused_at = NULL, updated_at = ?
+            WHERE id = ?
+            """,
+            (now.isoformat(), quiz_id),
+        )
 
 
 def _quiz_member(
@@ -914,13 +1145,20 @@ def _quiz_member(
         """
         SELECT q.* FROM quizzes q
         WHERE q.id = ?
-          AND EXISTS (
-              SELECT 1 FROM quiz_classes qc
-              JOIN class_members cm ON cm.class_id = qc.class_id
-              WHERE qc.quiz_id = q.id AND cm.user_id = ?
+          AND (
+              EXISTS (
+                  SELECT 1 FROM quiz_classes qc
+                  JOIN class_members cm ON cm.class_id = qc.class_id
+                  WHERE qc.quiz_id = q.id AND cm.user_id = ?
+              )
+              OR EXISTS (
+                  SELECT 1 FROM quiz_events qe
+                  JOIN event_members em ON em.event_id = qe.event_id
+                  WHERE qe.quiz_id = q.id AND em.user_id = ?
+              )
           )
         """,
-        (quiz_id, student_id),
+        (quiz_id, student_id, student_id),
     ).fetchone()
     if quiz is None:
         raise PermissionError("This quiz is not assigned to one of your classes.")
@@ -934,6 +1172,7 @@ def _quiz_card(row: sqlite3.Row) -> dict[str, Any]:
         "description": row["description"],
         "game_type": row["game_type"],
         "game_difficulty": row["game_difficulty"],
+        "question_difficulty": row["question_difficulty"],
         "mode": row["mode"],
         "delivery_mode": row["delivery_mode"],
         "starts_at": row["starts_at"],
@@ -948,6 +1187,7 @@ def _quiz_card(row: sqlite3.Row) -> dict[str, Any]:
         "boss_current_health": int(row["boss_current_health"]),
         "join_code": row["join_code"],
         "status": row["status"],
+        "is_paused": bool(row["is_paused"]),
         "teacher_id": int(row["teacher_id"]),
         "attempt_id": row["attempt_id"] if "attempt_id" in row.keys() else None,
         "attempt_count": int(row["attempt_count"]) if "attempt_count" in row.keys() else 0,
@@ -967,14 +1207,21 @@ def list_student_quizzes(student_id: int) -> list[dict[str, Any]]:
                     WHERE a.quiz_id = q.id AND a.user_id = ?) AS attempt_count
             FROM quizzes q
             WHERE q.status IN ('published', 'closed')
-              AND EXISTS (
-                  SELECT 1 FROM quiz_classes qc
-                  JOIN class_members cm ON cm.class_id = qc.class_id
-                  WHERE qc.quiz_id = q.id AND cm.user_id = ?
+              AND (
+                  EXISTS (
+                      SELECT 1 FROM quiz_classes qc
+                      JOIN class_members cm ON cm.class_id = qc.class_id
+                      WHERE qc.quiz_id = q.id AND cm.user_id = ?
+                  )
+                  OR EXISTS (
+                      SELECT 1 FROM quiz_events qe
+                      JOIN event_members em ON em.event_id = qe.event_id
+                      WHERE qe.quiz_id = q.id AND em.user_id = ?
+                  )
               )
             ORDER BY q.starts_at DESC, q.created_at DESC
             """,
-            (student_id, student_id, student_id),
+            (student_id, student_id, student_id, student_id),
         ).fetchall()
         return [_quiz_card(row) for row in rows]
 
@@ -1096,8 +1343,18 @@ def start_attempt(student_id: int, quiz_id: int) -> int:
     with database._write_connection() as connection:
         quiz = _quiz_member(connection, student_id, quiz_id)
         now = datetime.now(timezone.utc)
-        if quiz["status"] != "published":
+        if quiz["status"] != "published" or quiz["is_paused"]:
             raise ValueError("This Quiz Battle is not accepting new attempts.")
+        event = connection.execute(
+            """
+            SELECT e.status FROM quiz_events qe
+            JOIN events e ON e.id = qe.event_id
+            WHERE qe.quiz_id = ?
+            """,
+            (quiz_id,),
+        ).fetchone()
+        if event is not None and event["status"] != "open":
+            raise ValueError("This event is closed to new game attempts.")
         if now < _parse_utc(quiz["starts_at"]) or now >= _parse_utc(quiz["closes_at"]):
             raise ValueError("This Quiz Battle is outside its participation window.")
         active = connection.execute(
@@ -1128,22 +1385,7 @@ def start_attempt(student_id: int, quiz_id: int) -> int:
                 raise PermissionError("You are not assigned to a team for this quiz.")
             team_id = int(membership["team_id"])
 
-        if quiz["game_type"] == "quiz_battle":
-            questions = connection.execute(
-                """
-                SELECT id, points FROM quiz_questions
-                WHERE quiz_id = ? ORDER BY position
-                """,
-                (quiz_id,),
-            ).fetchall()
-        else:
-            questions = connection.execute(
-                """
-                SELECT id, points FROM quiz_questions
-                WHERE quiz_id = ? AND difficulty = ? ORDER BY position
-                """,
-                (quiz_id, quiz["game_difficulty"]),
-            ).fetchall()
+        questions = _eligible_question_rows(connection, quiz)
         if len(questions) < quiz["question_count"]:
             raise ValueError("This Quiz Battle does not have enough questions.")
         if quiz["game_type"] == "memory_match":
@@ -1248,8 +1490,21 @@ def _award_final_attempt(
         ),
     )
     ratio = min(1.0, score / int(attempt["max_score"])) if attempt["max_score"] else 0.0
-    xp_amount = math.floor(int(quiz["xp_reward"]) * ratio)
-    gp_amount = math.floor(int(quiz["gp_reward"]) * ratio)
+    event = connection.execute(
+        """
+        SELECT e.can_grant_rewards
+        FROM quiz_events qe JOIN events e ON e.id = qe.event_id
+        WHERE qe.quiz_id = ?
+        """,
+        (quiz["id"],),
+    ).fetchone()
+    rewards_allowed = event is None or bool(event["can_grant_rewards"])
+    xp_amount = (
+        math.floor(int(quiz["xp_reward"]) * ratio) if rewards_allowed else 0
+    )
+    gp_amount = (
+        math.floor(int(quiz["gp_reward"]) * ratio) if rewards_allowed else 0
+    )
     connection.execute(
         """
         INSERT INTO quiz_reward_transactions (
@@ -1415,7 +1670,7 @@ def _refresh_attempt_clock(student_id: int, attempt_id: int) -> None:
         _require_account(connection, student_id, ("student",))
         attempt = connection.execute(
             """
-            SELECT a.*, q.seconds_per_question
+            SELECT a.*, q.seconds_per_question, q.is_paused
             FROM quiz_attempts a JOIN quizzes q ON q.id = a.quiz_id
             WHERE a.id = ? AND a.user_id = ?
             """,
@@ -1423,7 +1678,7 @@ def _refresh_attempt_clock(student_id: int, attempt_id: int) -> None:
         ).fetchone()
         if attempt is None:
             raise PermissionError("This attempt does not belong to your account.")
-        if attempt["status"] == "active":
+        if attempt["status"] == "active" and not attempt["is_paused"]:
             now = _now()
             should_sync = (
                 now >= attempt["deadline_at"]
@@ -1485,7 +1740,7 @@ def get_attempt_view(student_id: int, attempt_id: int) -> dict[str, Any]:
             SELECT a.*, q.title, q.description, q.mode, q.delivery_mode,
                    q.feedback_mode, q.seconds_per_question, q.boss_health,
                    q.boss_current_health, q.boss_defeated_by, q.game_type,
-                   q.game_difficulty
+                   q.game_difficulty, q.is_paused, q.paused_at
             FROM quiz_attempts a JOIN quizzes q ON q.id = a.quiz_id
             WHERE a.id = ? AND a.user_id = ?
             """,
@@ -1499,6 +1754,7 @@ def get_attempt_view(student_id: int, attempt_id: int) -> dict[str, Any]:
             "title": attempt["title"],
             "game_type": attempt["game_type"],
             "game_difficulty": attempt["game_difficulty"],
+            "is_paused": bool(attempt["is_paused"]),
             "description": attempt["description"],
             "mode": attempt["mode"],
             "delivery_mode": attempt["delivery_mode"],
@@ -1526,12 +1782,15 @@ def get_attempt_view(student_id: int, attempt_id: int) -> dict[str, Any]:
         ).fetchone()
         if question is None:
             return {**view, "status": "submitted"}
-        now = datetime.now(timezone.utc)
+        now = (
+            _parse_utc(attempt["paused_at"])
+            if attempt["is_paused"]
+            else datetime.now(timezone.utc)
+        )
         attempt_deadline = _parse_utc(attempt["deadline_at"])
         question_deadline = _parse_utc(attempt["question_deadline_at"])
         view.update(
             {
-                "question": _safe_question(question),
                 "question_index": int(question["position"]),
                 "question_total": len(_attempt_question_ids(connection, attempt_id)),
                 "seconds_remaining": max(
@@ -1582,6 +1841,8 @@ def get_attempt_view(student_id: int, attempt_id: int) -> dict[str, Any]:
                     "explanation": last_answer["explanation"],
                     "correct_answer": _format_correct_answer(last_answer),
                 }
+        if not attempt["is_paused"]:
+            view["question"] = _safe_question(question)
         return view
 
 
@@ -1693,7 +1954,7 @@ def get_memory_game_view(student_id: int, attempt_id: int) -> dict[str, Any]:
         _require_account(connection, student_id, ("student",))
         attempt = connection.execute(
             """
-            SELECT a.*, q.title, q.game_type
+            SELECT a.*, q.title, q.game_type, q.is_paused, q.paused_at
             FROM quiz_attempts a JOIN quizzes q ON q.id = a.quiz_id
             WHERE a.id = ? AND a.user_id = ?
             """,
@@ -1725,11 +1986,17 @@ def get_memory_game_view(student_id: int, attempt_id: int) -> dict[str, Any]:
         ]
         total_pairs = len(board["pairs"])
         matched_pairs = len(matched_ids) // 2
+        clock_now = (
+            _parse_utc(attempt["paused_at"])
+            if attempt["is_paused"]
+            else datetime.now(timezone.utc)
+        )
         return {
             "attempt_id": int(attempt_id),
             "quiz_id": int(attempt["quiz_id"]),
             "title": attempt["title"],
             "status": attempt["status"],
+            "is_paused": bool(attempt["is_paused"]),
             "moves": int(state["moves"]),
             "matched_pairs": matched_pairs,
             "total_pairs": total_pairs,
@@ -1739,7 +2006,7 @@ def get_memory_game_view(student_id: int, attempt_id: int) -> dict[str, Any]:
                 math.ceil(
                     (
                         _parse_utc(attempt["deadline_at"])
-                        - datetime.now(timezone.utc)
+                        - clock_now
                     ).total_seconds()
                 ),
             )
@@ -1760,7 +2027,7 @@ def flip_memory_card(
         _require_account(connection, student_id, ("student",))
         attempt = connection.execute(
             """
-            SELECT a.*, q.game_type
+            SELECT a.*, q.game_type, q.is_paused
             FROM quiz_attempts a JOIN quizzes q ON q.id = a.quiz_id
             WHERE a.id = ? AND a.user_id = ?
             """,
@@ -1770,6 +2037,8 @@ def flip_memory_card(
             raise PermissionError("This attempt does not belong to your account.")
         if attempt["game_type"] != "memory_match":
             raise ValueError("This attempt is not a Memory Match game.")
+        if attempt["is_paused"]:
+            raise ValueError("This game is paused.")
         if attempt["status"] != "active":
             raise ValueError("This Memory Match game has already ended.")
         state = connection.execute(
@@ -1935,7 +2204,11 @@ def submit_answer(
     with database._write_connection() as connection:
         _require_account(connection, student_id, ("student",))
         attempt = connection.execute(
-            "SELECT * FROM quiz_attempts WHERE id = ? AND user_id = ?",
+            """
+            SELECT a.*, q.is_paused FROM quiz_attempts a
+            JOIN quizzes q ON q.id = a.quiz_id
+            WHERE a.id = ? AND a.user_id = ?
+            """,
             (attempt_id, student_id),
         ).fetchone()
         if attempt is None:
@@ -1955,6 +2228,8 @@ def submit_answer(
             }
         if attempt["status"] != "active":
             raise ValueError("This attempt has already ended.")
+        if attempt["is_paused"]:
+            raise ValueError("This game is paused.")
         question = connection.execute(
             """
             SELECT q.*, aq.position FROM quiz_questions q
@@ -2057,14 +2332,27 @@ def _team_leaderboard(
     rows = connection.execute(
         """
         SELECT t.id AS team_id, t.name,
-               COALESCE(SUM(a.score), 0) AS score,
-               COALESCE(SUM(a.max_score), 0) AS max_score,
-               COUNT(a.id) AS completed_attempts
+               COALESCE((
+                   SELECT SUM(ans.points_awarded)
+                   FROM quiz_attempts a
+                   JOIN quiz_answers ans ON ans.attempt_id = a.id
+                   WHERE a.team_id = t.id
+                     AND a.status IN ('active', 'submitted', 'expired')
+               ), 0) AS score,
+               COALESCE((
+                   SELECT SUM(a.max_score)
+                   FROM quiz_attempts a
+                   WHERE a.team_id = t.id
+                     AND a.status IN ('active', 'submitted', 'expired')
+               ), 0) AS max_score,
+               (
+                   SELECT COUNT(*)
+                   FROM quiz_attempts a
+                   WHERE a.team_id = t.id
+                     AND a.status IN ('submitted', 'expired')
+               ) AS completed_attempts
         FROM quiz_teams t
-        LEFT JOIN quiz_attempts a
-          ON a.team_id = t.id AND a.status IN ('submitted', 'expired')
         WHERE t.quiz_id = ?
-        GROUP BY t.id
         ORDER BY score DESC, t.name COLLATE NOCASE
         """,
         (quiz_id,),
@@ -2106,7 +2394,7 @@ def list_leaderboard(
         ).fetchone()
         if quiz is None:
             raise LookupError("Quiz Battle does not exist.")
-        if actor["role"] == "teacher":
+        if actor["role"] in {"teacher", "activity_organizer"}:
             _quiz_for_teacher(connection, actor_id, quiz_id)
         elif actor["role"] == "student":
             _quiz_member(connection, actor_id, quiz_id)
@@ -2171,6 +2459,7 @@ def get_attempt_result(student_id: int, attempt_id: int) -> dict[str, Any]:
                         "is_correct": bool(row["is_correct"]),
                         "selected_answer": selected_label,
                         "points_awarded": int(row["points_awarded"]),
+                        "response_ms": int(row["response_ms"]),
                         "explanation": row["explanation"],
                         "correct_answer": _format_correct_answer(row),
                     }
@@ -2208,6 +2497,17 @@ def get_attempt_result(student_id: int, attempt_id: int) -> dict[str, Any]:
             "max_score": int(attempt["max_score"]),
             "correct_count": int(attempt["correct_count"]),
             "question_count": len(_attempt_question_ids(connection, attempt_id)),
+            "accuracy_rate": (
+                int(attempt["correct_count"])
+                / max(1, len(_attempt_question_ids(connection, attempt_id)))
+            ),
+            "average_response_ms": connection.execute(
+                """
+                SELECT AVG(response_ms) FROM quiz_answers
+                WHERE attempt_id = ? AND answer_json != 'null'
+                """,
+                (attempt_id,),
+            ).fetchone()[0],
             "memory_moves": (
                 int(attempt["memory_moves"])
                 if attempt["memory_moves"] is not None
@@ -2282,6 +2582,9 @@ def list_student_attempts(student_id: int) -> list[sqlite3.Row]:
             """
             SELECT a.id, a.quiz_id, a.status, a.score, a.max_score,
                    a.correct_count, a.started_at, a.finished_at, a.elapsed_ms,
+                   (SELECT AVG(response_ms) FROM quiz_answers ans
+                    WHERE ans.attempt_id = a.id AND ans.answer_json != 'null')
+                       AS average_response_ms,
                    q.title, q.mode, q.game_type, q.question_count,
                    COALESCE(r.xp_amount, 0) AS xp_awarded,
                    COALESCE(r.gp_amount, 0) AS gp_awarded,
@@ -2303,6 +2606,9 @@ def list_teacher_results(teacher_id: int, quiz_id: int) -> list[sqlite3.Row]:
             """
             SELECT a.id, a.user_id, a.team_id, a.status, a.score, a.max_score,
                    a.correct_count, a.started_at, a.finished_at, a.elapsed_ms,
+                   (SELECT AVG(response_ms) FROM quiz_answers ans
+                    WHERE ans.attempt_id = a.id AND ans.answer_json != 'null')
+                       AS average_response_ms,
                    (SELECT COUNT(*) FROM quiz_attempt_questions aq
                     WHERE aq.attempt_id = a.id) AS question_count,
                    u.full_name, t.name AS team_name,
@@ -2362,9 +2668,11 @@ def list_admin_quizzes(administrator_id: int) -> list[sqlite3.Row]:
         _require_account(connection, administrator_id, ("administrator",))
         return connection.execute(
             """
-            SELECT q.id, q.title, q.mode, q.game_type, q.game_difficulty,
+            SELECT             q.id, q.title, q.mode, q.game_type, q.game_difficulty,
+            q.question_difficulty,
                    q.delivery_mode, q.status, q.join_code,
-                   q.starts_at, q.closes_at, q.teacher_id, u.full_name AS teacher_name,
+                   q.starts_at, q.closes_at, q.teacher_id,
+                   u.full_name AS teacher_name, u.role AS owner_role,
                    (SELECT COUNT(*) FROM quiz_questions qq
                     WHERE qq.quiz_id = q.id) AS question_count,
                    (SELECT COUNT(*) FROM quiz_attempts a

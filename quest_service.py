@@ -1333,10 +1333,22 @@ def list_reward_transactions(user_id: int) -> list[sqlite3.Row]:
                 JOIN quizzes q ON q.id = a.quiz_id
                 JOIN users grantor ON grantor.id = qr.granted_by
                 WHERE qr.user_id = ?
+                UNION ALL
+                SELECT kr.id, NULL AS submission_id, NULL AS attempt_id, kr.user_id,
+                       kr.xp_amount, kr.gp_amount, kr.granted_by, kr.created_at,
+                       'Kindness Journey' AS reward_type,
+                       a.title AS reward_title,
+                       a.title AS quest_title,
+                       grantor.full_name AS granted_by_name
+                FROM kindness_reward_transactions kr
+                JOIN kindness_activity_registrations r ON r.id = kr.registration_id
+                JOIN kindness_activities a ON a.id = r.activity_id
+                JOIN users grantor ON grantor.id = kr.granted_by
+                WHERE kr.user_id = ?
             )
             ORDER BY created_at DESC, id DESC LIMIT 50
             """,
-            (user_id, user_id),
+            (user_id, user_id, user_id),
         ).fetchall()
 
 
@@ -1375,6 +1387,18 @@ def list_admin_reward_transactions(
                 JOIN quizzes q ON q.id = a.quiz_id
                 JOIN users recipient ON recipient.id = qr.user_id
                 JOIN users grantor ON grantor.id = qr.granted_by
+                UNION ALL
+                SELECT kr.id, 'Kindness Journey' AS reward_type,
+                       a.title AS reward_title,
+                       a.title AS quest_title,
+                       recipient.full_name AS recipient_name,
+                       kr.xp_amount, kr.gp_amount,
+                       grantor.full_name AS granted_by_name, kr.created_at
+                FROM kindness_reward_transactions kr
+                JOIN kindness_activity_registrations r ON r.id = kr.registration_id
+                JOIN kindness_activities a ON a.id = r.activity_id
+                JOIN users recipient ON recipient.id = kr.user_id
+                JOIN users grantor ON grantor.id = kr.granted_by
             )
             ORDER BY created_at DESC, id DESC LIMIT 200
             """

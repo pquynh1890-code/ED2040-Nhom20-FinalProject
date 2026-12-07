@@ -18,15 +18,18 @@ EDUQUEST là giao diện khởi đầu cho website quản lý lớp học kết 
 - Teacher chỉ giao nhiệm vụ cho lớp mình quản lý. Organizer chỉ dùng sự kiện do Administrator phân quyền; quyền tạo nhiệm vụ, chấm và cấp thưởng được kiểm tra ở tầng SQLite/service.
 - Student nhận nhiệm vụ theo lớp/sự kiện đã tham gia, lập/nhập mã nhóm, nộp câu trả lời hoặc liên kết bài làm và xem trạng thái.
 - XP/GP chỉ cộng sau khi xác nhận hoàn thành. Sổ thưởng có khóa duy nhất theo bài nộp/người nhận; XP tích lũy mỗi 100 điểm tăng một cấp.
-- Knowledge Store dùng chung ví GP từ nhiệm vụ và trò chơi; Student tìm kiếm/lọc huy hiệu, danh hiệu, khung/nền hồ sơ, gợi ý và vé thử thách theo danh mục, độ hiếm và trạng thái bán. Giao dịch có hộp xác nhận, kiểm tra số dư/tồn kho phía service và khóa idempotency để không trừ GP hai lần.
+- Cửa hàng RPG dùng chung ví GP từ nhiệm vụ và trò chơi; Student tìm kiếm/lọc huy hiệu, danh hiệu, khung/nền hồ sơ, gợi ý và vé thử thách theo danh mục, độ hiếm và trạng thái bán. Giao dịch có hộp xác nhận, kiểm tra số dư/tồn kho phía service và khóa idempotency để không trừ GP hai lần.
+- Knowledge Store cung cấp thư viện học liệu riêng, không dùng bảng vật phẩm/kho đồ RPG. Teacher quản lý học liệu của mình, Administrator quản lý toàn hệ thống, Student truy cập tài liệu đã xuất bản theo phạm vi lớp; hỗ trợ PDF, DOCX, PPTX, XLSX, PNG, JPEG và WebP tối đa 20 MB.
+- Tệp học liệu được kiểm tra phần mở rộng, MIME và nội dung rồi lưu dưới dạng BLOB trong SQLite, không nhận đường dẫn lưu tùy ý. Tài liệu miễn phí, mở khóa theo ngưỡng XP không bị trừ, hoặc mua bằng GP; quyền lớp học, lịch sử mở khóa và lượt tải được kiểm tra/lưu tại service.
+- Tích hợp AI cho Knowledge Store hiện chưa được cấu hình; ứng dụng không gửi nội dung tài liệu ra dịch vụ bên ngoài. Khi có provider được cấu hình rõ ràng, tóm tắt và câu hỏi gợi ý vẫn cần Teacher duyệt trước khi sử dụng.
 - Phần thưởng có ảnh PNG/JPEG/WebP được chuẩn hóa và lưu trong SQLite, giá mua được lưu thành lịch sử bất biến; hỗ trợ giới hạn số lượng, vật phẩm mua một lần hoặc nhiều lần, kho đồ, trang bị một huy hiệu/danh hiệu/khung/nền và tháo trang bị.
 - Administrator có thể thêm/sửa/ẩn vật phẩm, quản lý giá, ảnh, độ hiếm, danh mục và tồn kho; vật phẩm đã có giao dịch không bị xóa mất lịch sử. Teacher chỉ xem huy hiệu của sinh viên trong lớp mình, không có quyền sửa GP hoặc quản lý cửa hàng.
 - Huy hiệu thành tích tự cấp một lần theo mốc hoàn thành nhiệm vụ/lượt chơi và thành tích Quiz/Dungeon/Boss; kết quả được lưu trong SQLite và được tính lại an toàn khi mở cửa hàng/khu vực thành tích.
 - Daily, Weekly, Team, Challenge và Treasure Quest được lưu thành các loại nhiệm vụ để dùng trong Game Center.
-- Quiz Battle hỗ trợ Quiz Arena, Team Battle và Boss Challenge; giáo viên tạo câu hỏi trắc nghiệm một/nhiều đáp án, đúng/sai hoặc nối cặp, giao cho lớp và đặt thời gian tham gia.
-- Game Center hiện hỗ trợ chơi thực tế Quiz Battle, Memory Match và Dungeon Challenge. Teacher tạo hai trò chơi ưu tiên trong Quiz Battle; câu hỏi, phân quyền lớp, lượt chơi, kết quả và XP/GP dùng chung dịch vụ Quiz hiện có.
+- Quiz Battle hỗ trợ Quiz Arena, Team Battle và Boss Challenge; giáo viên tạo câu hỏi một/nhiều đáp án, đúng/sai hoặc nối cặp, chọn độ khó câu hỏi, giao cho lớp và đặt thời gian tham gia.
+- Game Center hiện hỗ trợ đủ năm chế độ: Quiz Battle, Team Battle, Boss Challenge, Memory Match và Dungeon Challenge. Teacher tạo trò chơi cho lớp; Activity Organizer có thể tạo trò chơi cho sự kiện được cấp quyền. Câu hỏi, phân quyền, lượt chơi, kết quả và XP/GP dùng chung dịch vụ Quiz hiện có.
 - Memory Match tạo bàn thẻ xáo trộn từ câu hỏi trắc nghiệm hoặc các cặp nối; hệ thống lưu lượt lật, cặp đã ghép và tiến độ trong SQLite. Dungeon Challenge có sinh lực người chơi/quái vật, câu đúng gây sát thương, câu sai làm mất sinh lực và trận kết thúc khi thắng, hết sinh lực hoặc hết giờ.
-- Game Center cho Student xem trò chơi được giao, tiếp tục lượt đang làm, kết quả, lịch sử và bảng xếp hạng; Teacher xem lượt hoàn thành, điểm trung bình, tỷ lệ đúng và phần thưởng. Các trạng thái trò chơi được kiểm tra trong service, còn phần thưởng có khóa duy nhất theo lượt chơi.
+- Game Center cho Student xem trò chơi được giao, tiếp tục lượt đang làm, kết quả, lịch sử và bảng xếp hạng; Teacher xem lượt hoàn thành, điểm trung bình, tỷ lệ đúng và phần thưởng. Trò chơi đã xuất bản có thể tạm dừng/tiếp tục; lượt đang chạy và đồng hồ được bảo toàn. Trạng thái trò chơi được kiểm tra trong service, còn phần thưởng có khóa duy nhất theo lượt chơi.
 - Leaderboard tổng hợp trực tiếp hồ sơ XP/GP, giao dịch nhiệm vụ, lượt Quiz/Game đã kết thúc và huy hiệu thành tích; hỗ trợ toàn thời gian, tuần, tháng và kỳ học/mùa tùy chọn theo ngày.
 - Student xem bảng toàn hệ thống hoặc lớp đã tham gia; Teacher chỉ xem lớp mình phụ trách; Activity Organizer chỉ xem người tham gia và đóng góp trong sự kiện của mình; Administrator xem toàn hệ thống, lớp hoặc sự kiện. Hồ sơ công khai không gửi email.
 - Top 3 được làm nổi bật và nhận danh hiệu tuần/tháng được lưu idempotent sau khi kỳ kết thúc. Lịch sử thứ hạng và thông báo khi cải thiện thứ hạng được lưu trong SQLite; leaderboard không tự cộng XP/GP và không tạo ví mới.
@@ -39,8 +42,8 @@ EDUQUEST là giao diện khởi đầu cho website quản lý lớp học kết 
 - Giáo viên chỉ xem nhân vật của sinh viên trong lớp mình; Đơn vị tổ chức chỉ xem người tham gia của sự kiện khi Administrator cấp quyền riêng; Administrator quản lý danh mục và tài nguyên hình ảnh.
 - Nhân vật và cấp độ được hiển thị trên Dashboard, Quest Board, Quiz Battle và bảng xếp hạng; trang Character Creator có sáu tab, bốn bộ Warrior/Mage/Archer/Healer với trang phục và vũ khí riêng, zoom xem trước, thử từng món, phối ngẫu nhiên theo vật phẩm đã sở hữu, lưu hoặc đặt lại bản thử và tải lại nhân vật sau khi đăng nhập lại.
 - Administrator giám sát trận đấu, đóng hoặc tạm khóa nội dung và xử lý báo cáo. Mã đáp án không được gửi xuống giao diện sinh viên trước khi trả lời hoặc hoàn tất theo chế độ phản hồi.
-- Các trang Nhân vật RPG, Game học tập và Knowledge Store.
-- SQLite tự khởi tạo schema tài khoản, lớp học, nhiệm vụ và Quiz Battle trong cùng cơ sở dữ liệu `eduquest.db`; migration chỉ bổ sung bảng mới và không tạo tài khoản, lớp, đề thi hoặc kết quả mẫu.
+- Các trang Nhân vật RPG, Game học tập và Knowledge Store (thư viện học liệu và cửa hàng RPG là hai khu vực riêng).
+- SQLite tự khởi tạo schema tài khoản, lớp học, nhiệm vụ, Quiz Battle và thư viện học liệu trong cùng cơ sở dữ liệu `eduquest.db`; migration học liệu chỉ tạo các bảng mới, không tạo tài khoản, lớp, đề thi hoặc kết quả mẫu.
 - Tạo và xem danh sách lớp học được lưu trong cơ sở dữ liệu.
 
 Các lớp được tạo trước khi có chức năng sở hữu lớp được giữ nguyên, chuyển sang trạng thái đóng và không tự gán cho tài khoản giả. Administrator có thể gán một Teacher đang hoạt động làm giáo viên phụ trách rồi mở lớp nếu cần.
@@ -70,7 +73,7 @@ Script hỏi tên đăng nhập, email, mật khẩu và xác nhận mật khẩ
 
 Sau khi script báo tạo thành công, chạy (hoặc quay lại) ứng dụng bằng `python -m streamlit run main.py`, rồi đăng nhập bằng **email và mật khẩu** vừa nhập. Mở mục **Yêu cầu đăng ký** ở thanh điều hướng để duyệt yêu cầu của Giáo viên hoặc Đơn vị tổ chức. Không cần biến môi trường bootstrap Administrator.
 
-Quyền truy cập: Administrator và Teacher có thể mở tất cả khu vực học tập; Activity Organizer có thể mở Nhân vật RPG, Nhiệm vụ, Game học tập và Knowledge Store; Student có thể mở Nhân vật RPG, Nhiệm vụ, Game học tập và Knowledge Store. Quản trị tài khoản và phân quyền sự kiện chỉ dành cho Administrator.
+Quyền truy cập: Administrator và Teacher có thể mở tất cả khu vực học tập; Activity Organizer và Student có thể mở Nhân vật RPG, Nhiệm vụ, Game học tập và trang Knowledge Store. Riêng thư viện học liệu chỉ dành cho Administrator, Teacher và Student; Activity Organizer không được cấp quyền quản lý học liệu hoặc thao tác cửa hàng RPG. Quản trị tài khoản và phân quyền sự kiện chỉ dành cho Administrator.
 
 ## Kiểm thử tự động
 
@@ -98,26 +101,35 @@ Các bài kiểm thử dùng SQLite tạm để kiểm tra xác thực, quản l
 
 Ứng dụng không tự tạo tài khoản hoặc lớp mẫu.
 
-## Kiểm thử thủ công Knowledge Store theo vai trò
+## Kiểm thử thủ công Cửa hàng RPG theo vai trò
 
-1. Administrator mở **Knowledge Store → Quản lý cửa hàng → Thêm vật phẩm**, nhập tên, mô tả, giá GP, danh mục, độ hiếm, tồn kho và ảnh PNG/JPEG/WebP (tối đa 2 MB). Thử sửa thông tin, ẩn/hiện; vật phẩm đã bán chỉ được ẩn để giữ lịch sử.
-2. Student nhận GP qua nhiệm vụ hoặc trò chơi; vào **Knowledge Store → Cửa hàng**, tìm/lọc theo tên, danh mục, độ hiếm và trạng thái bán. Kiểm tra giá, số dư, trạng thái hết hàng/đã sở hữu, xác nhận đổi thưởng và lịch sử sau giao dịch.
+1. Administrator mở **Knowledge Store → Cửa hàng RPG → Quản lý cửa hàng → Thêm vật phẩm**, nhập tên, mô tả, giá GP, danh mục, độ hiếm, tồn kho và ảnh PNG/JPEG/WebP (tối đa 2 MB). Thử sửa thông tin, ẩn/hiện; vật phẩm đã bán chỉ được ẩn để giữ lịch sử.
+2. Student nhận GP qua nhiệm vụ hoặc trò chơi; vào **Knowledge Store → Cửa hàng RPG → Cửa hàng**, tìm/lọc theo tên, danh mục, độ hiếm và trạng thái bán. Kiểm tra giá, số dư, trạng thái hết hàng/đã sở hữu, xác nhận đổi thưởng và lịch sử sau giao dịch.
 3. Thử mua khi thiếu GP, mua lại vật phẩm một lần, mua vật phẩm nhiều lần và thử tồn kho giới hạn. Tải lại trang sau giao dịch; số dư, kho đồ và lịch sử không được nhân đôi.
 4. Vào **Kho đồ** để trang bị/tháo huy hiệu, danh hiệu, khung hồ sơ hoặc hình nền; tải lại trang và xác minh trạng thái được giữ. Mục **Huy hiệu** hiển thị huy hiệu tự cấp từ nhiệm vụ, trò chơi và thành tích đặc biệt.
-5. Teacher mở **Knowledge Store → Thành tích và huy hiệu theo lớp**, xem được sinh viên thuộc lớp của mình nhưng không thể quản lý cửa hàng hoặc sửa GP. Thử chọn lớp do giáo viên khác quản lý qua service để xác minh bị từ chối.
+5. Teacher mở **Knowledge Store → Thành tích lớp**, xem được sinh viên thuộc lớp của mình nhưng không thể quản lý cửa hàng hoặc sửa GP. Thử chọn lớp do giáo viên khác quản lý qua service để xác minh bị từ chối.
 6. Chạy `python -m unittest discover -s tests -p test_quests.py -v` và `python -m unittest discover -s tests -p test_learning_games.py -v` để kiểm tra migration, giao dịch, tồn kho, phân quyền và huy hiệu.
+
+## Kiểm thử thủ công Thư viện học liệu theo vai trò
+
+1. Teacher mở **Knowledge Store → Thư viện học liệu**, tải một PDF/DOCX/PPTX/XLSX hoặc ảnh PNG/JPEG/WebP nhỏ hơn 20 MB, lưu bản nháp rồi xuất bản. Thử sửa thông tin, thay tệp, ẩn và tìm theo tên/chủ đề/người đăng.
+2. Teacher chọn một lớp mình quản lý và tạo học liệu miễn phí; Student trong lớp nhìn thấy, còn Student ngoài lớp không thấy và không thể tải bằng cách gửi ID trực tiếp. Học liệu có phạm vi “Mọi sinh viên” chỉ hiển thị sau khi xuất bản.
+3. Tạo một tài liệu theo ngưỡng XP và một tài liệu tính GP. XP đủ điều kiện không bị trừ; GP chỉ bị trừ sau xác nhận, và mở khóa/tải lại không trừ lần hai. Kiểm tra tab **Đã mở khóa**.
+4. Thử tệp rỗng, MIME không khớp, PDF hỏng, phần mở rộng không hỗ trợ, tên có đường dẫn và tệp vượt 20 MB; service phải từ chối trước khi ghi dữ liệu. Ứng dụng hiện chưa tích hợp quét mã độc.
+5. Administrator xem thống kê, ẩn/mở lại tài liệu, quản lý tài liệu của Teacher khác; tài liệu có lịch sử mở khóa/lượt tải chỉ được ẩn, không xóa mất lịch sử. Student và Activity Organizer không thể gọi các thao tác quản trị ở service.
+6. AI hiển thị trạng thái chưa cấu hình và không gửi nội dung ra ngoài; không có câu hỏi AI nào được thêm tự động vào ngân hàng câu hỏi.
 
 ## Kiểm thử thủ công Quiz Battle theo vai trò
 
 1. Administrator phê duyệt Teacher và Student; bảo đảm Student đã tham gia một lớp đang mở do Teacher sở hữu.
-2. Teacher vào **Quiz Battle**, tạo trận và chọn lớp, chế độ, khung thời gian, thời lượng, số câu, phản hồi và XP/GP.
+2. Teacher vào **Quiz Battle**, tạo trận và chọn lớp, chế độ, độ khó câu hỏi, khung thời gian, thời lượng, số câu, phản hồi và XP/GP.
 3. Trong **Bộ câu hỏi và vận hành**, dùng **Nhập từng câu** như trước hoặc mở **Nhập câu hỏi hàng loạt**. Tải [file mẫu](assets/quiz_battle_bulk_template.txt), dán tối đa 100 câu, chọn **Phân tích danh sách câu hỏi**, xem trước và sửa/xóa câu cần thiết, rồi chọn **Lưu tất cả câu hỏi**. Câu không hợp lệ sẽ không được lưu; hệ thống không tự tạo đáp án.
    - Mỗi câu bắt đầu bằng `CÂU [số]:`; trắc nghiệm dùng các dòng `A. Nội dung` và `ĐÁP ÁN: A` hoặc `ĐÁP ÁN: A,C`.
    - Câu Đúng/Sai khai báo `LOẠI: Đúng/Sai`, dùng `A. Đúng`, `B. Sai` và `ĐÁP ÁN: A` hoặc `B`.
    - Câu nối cặp khai báo `LOẠI: Nối cặp`, tiếp theo `NỐI CẶP:` và mỗi cặp `- Vế trái | Vế phải`. Không cần dòng đáp án vì các cặp chính là đáp án.
    - `GIẢI THÍCH:`, `ĐIỂM:` và `ĐỘ KHÓ: Dễ/Trung bình/Khó` là tùy chọn; độ khó mặc định là Trung bình.
    Với Team Battle, phân đội thủ công (mọi sinh viên đúng một đội) hoặc để hệ thống chia đội khi mở trận.
-4. Teacher mở Quiz Battle và chia sẻ mã phòng. Student vào **Quiz Battle**, chọn trận đã giao hoặc nhập mã phòng rồi bắt đầu lượt.
+4. Teacher có thể tạm dừng rồi tiếp tục trận đã xuất bản hoặc đóng trận. Student vào **Quiz Battle**, chọn trận đã giao hoặc nhập mã phòng rồi bắt đầu lượt.
 5. Student trả lời các câu hỏi trước khi đồng hồ lưu trong SQLite hết giờ; tải lại trình duyệt khi đang làm để xác minh lượt và thời hạn được khôi phục. Đáp án không được hiển thị trước khi trả lời.
 6. Sau khi hoàn tất, kiểm tra điểm/thời gian/hạng, XP/GP và huy hiệu. Thử gửi lại câu trả lời hoặc tải lại trang; điểm và sổ thưởng không được ghi trùng.
 7. Với Boss Challenge, dùng câu trả lời đúng để giảm máu Boss; với Team Battle, xác minh điểm đóng góp và bảng xếp hạng đội.
@@ -161,8 +173,10 @@ create_administrator.py Script tương tác khởi tạo Administrator đầu ti
 pages/                  Các trang chức năng Streamlit
 pages/modules/quiz_battle.py Giao diện Quiz Battle theo vai trò
 pages/modules/knowledge_store.py Cửa hàng, kho đồ, trang bị và lịch sử phần thưởng
+pages/modules/visual_components.py Banner dùng chung, ảnh bìa và gợi ý tab trên mobile
 assets/characters/      Lớp PNG chibi và hướng dẫn bổ sung ảnh
-styles/theme.css        Giao diện tùy chỉnh
+assets/visuals/         Minh họa fantasy cục bộ cho trang chủ, game và học liệu
+styles/theme.css        Hệ thống màu, banner và tương tác giao diện tùy chỉnh
 requirements.txt        Khai báo thư viện Python
 assets/quiz_battle_bulk_template.txt Mẫu cú pháp nhập câu hỏi Quiz Battle
 eduquest.db             Cơ sở dữ liệu hiện có; migration chỉ bổ sung bảng/cột
@@ -170,4 +184,4 @@ eduquest.db             Cơ sở dữ liệu hiện có; migration chỉ bổ su
 
 ## Mở rộng
 
-Thư mục `assets/` đã sẵn sàng để bổ sung ảnh nhân vật và trang phục. Quest được lưu trong `quests`; phạm vi lớp, sự kiện, nhóm, bài nộp, hồ sơ XP/GP và lịch sử thưởng dùng các bảng riêng. `Team Quest` hiện hỗ trợ nhóm theo lớp hoặc sự kiện; tính năng lặp tự động theo lịch, upload tệp nhiệm vụ và nhóm nâng cao vẫn là phần mở rộng tương lai.
+Các minh họa trong `assets/visuals/` là PNG cục bộ do EDUQUEST tạo, không tải từ dịch vụ ngoài; nếu một ảnh bìa riêng bị thiếu, giao diện dùng ảnh thế giới mặc định. Bảng màu và kiểu chữ dùng `.streamlit/config.toml`, còn `styles/theme.css` chỉ bổ sung banner, trạng thái và hiệu ứng responsive. Thư mục `assets/characters/` giữ nguyên các lớp ảnh nhân vật và hướng dẫn bổ sung ảnh. Quest được lưu trong `quests`; phạm vi lớp, sự kiện, nhóm, bài nộp, hồ sơ XP/GP và lịch sử thưởng dùng các bảng riêng. `Team Quest` hiện hỗ trợ nhóm theo lớp hoặc sự kiện; tính năng lặp tự động theo lịch, upload tệp nhiệm vụ và nhóm nâng cao vẫn là phần mở rộng tương lai.
