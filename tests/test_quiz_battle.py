@@ -6,11 +6,13 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 import database
 import quiz_bulk_import
 import quiz_service
 import quest_service
+from pages.modules import quiz_battle
 
 
 class QuizBattleTests(unittest.TestCase):
@@ -48,9 +50,18 @@ class QuizBattleTests(unittest.TestCase):
         database.DATABASE_PATH = self.original_database_path
         self.temp_dir.cleanup()
 
-    @staticmethod
-    def _create_user(role: str, email: str, full_name: str) -> int:
-        return database.create_user(email, full_name, "test-password-hash", role)
+    def _create_user(self, role: str, email: str, full_name: str) -> int:
+        if not hasattr(self, "_admin_actor_id"):
+            administrator_id = database.create_first_administrator(
+                full_name, email, "test-password-hash"
+            )
+            if administrator_id is None:
+                raise RuntimeError("The test administrator could not be created.")
+            self._admin_actor_id = administrator_id
+            return administrator_id
+        return database.create_user(
+            self._admin_actor_id, email, full_name, "test-password-hash", role
+        )
 
     def _create_quiz(self, **overrides: object) -> int:
         now = datetime.now(timezone.utc)
@@ -92,6 +103,23 @@ class QuizBattleTests(unittest.TestCase):
             "Giải thích đáp án.",
             points,
         )
+
+    def test_paused_student_fragment_does_not_require_question_fields(self) -> None:
+        paused_view = {
+            "title": "Paused Quiz Battle",
+            "status": "active",
+            "is_paused": True,
+        }
+        with (
+            patch.object(
+                quiz_battle.quiz_service,
+                "get_attempt_view",
+                return_value=paused_view,
+            ),
+            patch.object(quiz_battle.st, "subheader"),
+            patch.object(quiz_battle.st, "warning"),
+        ):
+            quiz_battle._render_active_attempt(self.student_id, 999)
 
     def test_quiz_types_keep_answer_keys_private_and_award_once(self) -> None:
         quiz_id = self._create_quiz(question_count=4)
@@ -142,6 +170,8 @@ class QuizBattleTests(unittest.TestCase):
         self.assertTrue(duplicate["duplicate"])
         result = quiz_service.get_attempt_result(self.student_id, attempt_id)
         self.assertEqual(result["correct_count"], 4)
+        self.assertEqual(result["accuracy_rate"], 1.0)
+        self.assertIsNotNone(result["average_response_ms"])
         self.assertEqual(result["xp_awarded"], 100)
         self.assertEqual(result["gp_awarded"], 20)
         self.assertTrue(result["badges"])
@@ -198,7 +228,7 @@ class QuizBattleTests(unittest.TestCase):
             quiz_service.start_attempt(self.outsider_id, quiz_id)
         self.assertIsNotNone(question_id)
 
-    def test_team_battle_and_boss_challenge_track_scores(self) -> None:
+    def test_legacy_team_and_boss_quizzes_remain_compatible(self) -> None:
         team_quiz_id = self._create_quiz(
             title="Team Battle",
             mode="team",
@@ -237,6 +267,37 @@ class QuizBattleTests(unittest.TestCase):
         result = quiz_service.get_attempt_result(self.student_id, attempt_id)
         self.assertTrue(result["boss_defeated"])
         self.assertIn("boss_slayer", result["badges"])
+
+    def test_legacy_team_leaderboard_includes_active_attempt_answers(self) -> None:
+        quiz_id = self._create_quiz(
+            title="Live Team Battle",
+            mode="team",
+            team_assignment="random",
+            team_count=2,
+            question_count=2,
+        )
+        self._add_question(quiz_id)
+        self._add_question(quiz_id)
+        quiz_service.publish_quiz(self.teacher_id, quiz_id)
+        attempt_id = quiz_service.start_attempt(self.student_id, quiz_id)
+        question = quiz_service.get_attempt_view(
+            self.student_id, attempt_id
+        )["question"]
+        with closing(database.get_connection()) as connection:
+            answer = json.loads(
+                connection.execute(
+                    "SELECT answer_key_json FROM quiz_questions WHERE id = ?",
+                    (question["id"],),
+                ).fetchone()["answer_key_json"]
+            )
+        quiz_service.submit_answer(
+            self.student_id, attempt_id, question["id"], answer
+        )
+
+        board = quiz_service.list_leaderboard(self.student_id, quiz_id)
+        active_team = next(row for row in board if row["score"] > 0)
+        self.assertEqual(active_team["completed_attempts"], 0)
+        self.assertGreater(active_team["score"], 0)
 
     def test_timeout_finalizes_attempt_without_duplicate_reward(self) -> None:
         quiz_id = self._create_quiz()
@@ -291,7 +352,7 @@ class QuizBattleTests(unittest.TestCase):
             second_attempt,
         )
 
-    def test_random_team_count_cannot_exceed_class_roster(self) -> None:
+    def test_legacy_random_team_count_cannot_exceed_class_roster(self) -> None:
         quiz_id = self._create_quiz(
             mode="team",
             team_assignment="random",
@@ -392,6 +453,18 @@ class QuizBattleTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "100 câu hỏi"):
             quiz_bulk_import.parse_bulk_questions(too_many)
+
+    def test_bulk_question_errors_check_each_rows_own_number(self) -> None:
+        rows = quiz_bulk_import.parse_bulk_questions(
+            "CÂU 1: First question\nA. One\nB. Two\nĐÁP ÁN: A\n\n"
+            "CÂU 2: Second question\nA. One\nB. Two\nĐÁP ÁN: B"
+        )
+        errors = quiz_battle._bulk_question_errors(rows)
+        self.assertEqual(errors, [[], []])
+
+        rows[1]["question_number"] = 1
+        duplicate_errors = quiz_battle._bulk_question_errors(rows)
+        self.assertTrue(all(any("bị trùng" in error for error in row) for row in duplicate_errors))
 
     def test_bulk_save_is_atomic_idempotent_and_teacher_owned(self) -> None:
         quiz_id = self._create_quiz()

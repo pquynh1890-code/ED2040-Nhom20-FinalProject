@@ -1,7 +1,28 @@
-
-# Streamlit secrets
-# .streamlit/secrets.toml
+﻿# Python environment
+.venv/
+venv/
+env/
 
 # Python cache
 __pycache__/
 *.py[cod]
+.pytest_cache/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+
+# SQLite databases
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Editor and system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

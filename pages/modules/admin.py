@@ -6,6 +6,7 @@ import streamlit as st
 
 import auth_service
 import database
+from pages.modules.visual_components import render_page_banner
 
 
 def _require_administrator() -> sqlite3.Row:
@@ -19,8 +20,15 @@ def _require_administrator() -> sqlite3.Row:
 
 def render_registration_requests() -> None:
     administrator = _require_administrator()
-    st.title("Yêu cầu đăng ký")
-    st.caption("Xem thông tin và phê duyệt tài khoản Giáo viên hoặc Đơn vị tổ chức.")
+    render_page_banner(
+        key="registration_requests",
+        eyebrow="Quản trị tài khoản",
+        title="Yêu cầu đăng ký",
+        description="Xem thông tin và phê duyệt tài khoản Giáo viên hoặc Đơn vị tổ chức.",
+        image="admin_tower_pixel.png",
+        image_alt="Tháp quản trị EDUQUEST nhìn ra thành phố học tập",
+        pixel_art=True,
+    )
 
     notice = st.session_state.get("admin_request_notice")
     if notice:
@@ -108,9 +116,16 @@ def render_registration_requests() -> None:
 
 
 def render_user_management() -> None:
-    _require_administrator()
-    st.title("Quản lý tài khoản")
-    st.caption("Tạo tài khoản, phân vai trò và tạm ngưng quyền truy cập.")
+    administrator = _require_administrator()
+    render_page_banner(
+        key="user_management",
+        eyebrow="Quản trị tài khoản",
+        title="Quản lý tài khoản",
+        description="Tạo tài khoản, phân vai trò và tạm ngưng quyền truy cập.",
+        image="admin_tower_pixel.png",
+        image_alt="Tháp quản trị EDUQUEST nhìn ra thành phố học tập",
+        pixel_art=True,
+    )
 
     st.subheader("Tạo tài khoản")
     with st.form("admin_create_user", clear_on_submit=True):
@@ -143,7 +158,13 @@ def render_user_management() -> None:
                 normalized_email = auth_service.normalize_email(email)
                 normalized_name = auth_service.validate_full_name(full_name)
                 password_hash = auth_service.hash_password(password)
-                database.create_user(normalized_email, normalized_name, password_hash, role)
+                database.create_user(
+                    int(administrator["id"]),
+                    normalized_email,
+                    normalized_name,
+                    password_hash,
+                    role,
+                )
             except ValueError as error:
                 st.error(str(error))
             except sqlite3.IntegrityError as error:
@@ -219,7 +240,12 @@ def render_user_management() -> None:
             st.error("Vai trò không hợp lệ.")
         else:
             try:
-                database.update_user_access(selected_id, updated_role, is_active)
+                database.update_user_access(
+                    int(administrator["id"]),
+                    selected_id,
+                    updated_role,
+                    is_active,
+                )
             except (LookupError, ValueError) as error:
                 st.error(str(error))
             else:

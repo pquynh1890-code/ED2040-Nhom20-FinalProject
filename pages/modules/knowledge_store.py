@@ -9,7 +9,14 @@ import streamlit as st
 import achievement_service
 import auth_service
 import database
+import knowledge_ai_service
+import knowledge_service
 import quest_service
+from pages.modules.visual_components import (
+    render_mobile_tab_hint,
+    render_page_banner,
+    resource_art_path,
+)
 
 
 _CATEGORY_LABELS = {
@@ -53,6 +60,42 @@ _ACHIEVEMENT_ICONS = {
     "quest": ":material/flag:",
     "game": ":material/sports_esports:",
     "special": ":material/auto_awesome:",
+}
+_RESOURCE_TYPE_LABELS = {
+    "document": "Tài liệu",
+    "slides": "Bài trình chiếu",
+    "worksheet": "Phiếu bài tập",
+    "reference": "Tài liệu tham khảo",
+    "image": "Hình ảnh",
+    "other": "Khác",
+}
+_ACCESS_TYPE_LABELS = {
+    "free": "Miễn phí",
+    "xp": "Mở khóa bằng XP",
+    "gp": "Mở khóa bằng GP",
+}
+_RESOURCE_STATUS_LABELS = {
+    "draft": "Bản nháp",
+    "published": "Đã xuất bản",
+    "hidden": "Đã ẩn",
+}
+_RESOURCE_TYPE_ICONS = {
+    "document": ":material/description:",
+    "slides": ":material/slideshow:",
+    "worksheet": ":material/task:",
+    "reference": ":material/menu_book:",
+    "image": ":material/image:",
+    "other": ":material/insert_drive_file:",
+}
+_ACCESS_TYPE_ICONS = {
+    "free": ":material/public:",
+    "xp": ":material/auto_awesome:",
+    "gp": ":material/paid:",
+}
+_ACCESS_TYPE_COLORS = {
+    "free": "green",
+    "xp": "violet",
+    "gp": "orange",
 }
 
 
@@ -384,6 +427,7 @@ def _render_admin_catalog(administrator_id: int) -> None:
             hide_index=True,
         )
 
+    render_mobile_tab_hint()
     create_tab, edit_tab = st.tabs(["Thêm vật phẩm", "Sửa, ẩn hoặc xóa"])
     with create_tab:
         with st.form("store_item_create_form"):
@@ -546,6 +590,7 @@ def _render_admin_catalog(administrator_id: int) -> None:
 
 
 def _render_admin(administrator_id: int) -> None:
+    render_mobile_tab_hint()
     catalog_tab, transactions_tab = st.tabs(
         ["Quản lý cửa hàng", "Lịch sử giao dịch"]
     )
@@ -598,6 +643,489 @@ def _render_teacher_achievements(teacher_id: int) -> None:
     )
 
 
+def _handle_knowledge_error(error: Exception) -> None:
+    if isinstance(error, sqlite3.IntegrityError):
+        st.error("Không thể lưu học liệu do dữ liệu đang được sử dụng.")
+    elif isinstance(error, (LookupError, PermissionError, ValueError)):
+        st.error(str(error))
+    else:
+        raise error
+
+
+def _render_ai_status() -> None:
+    status = knowledge_ai_service.get_ai_status()
+    st.info(str(status["message"]))
+
+
+def _class_options(actor_id: int) -> tuple[list[int | None], dict[int, str]]:
+    classes = knowledge_service.list_manageable_classes(actor_id)
+    labels = {
+        int(row["id"]): f"{row['name']} · {row['class_code'] or 'Chưa có mã'}"
+        for row in classes
+    }
+    return [None, *labels], labels
+
+
+def _resource_form(
+    actor_id: int,
+    existing: sqlite3.Row | None = None,
+) -> None:
+    classes, class_labels = _class_options(actor_id)
+    prefix = "knowledge_create" if existing is None else f"knowledge_edit_{existing['id']}"
+    is_edit = existing is not None
+    title_default = str(existing["title"]) if is_edit else ""
+    description_default = str(existing["description"]) if is_edit else ""
+    subject_default = str(existing["subject"]) if is_edit else ""
+    resource_type_default = str(existing["resource_type"]) if is_edit else "document"
+    access_default = str(existing["access_type"]) if is_edit else "free"
+    status_default = str(existing["status"]) if is_edit else "draft"
+    class_default = (
+        int(existing["class_id"])
+        if is_edit and existing["class_id"] is not None
+        else None
+    )
+    with st.form(f"{prefix}_form"):
+        title = st.text_input("Tên học liệu", value=title_default, max_chars=150)
+        description = st.text_area(
+            "Mô tả", value=description_default, max_chars=4_000
+        )
+        subject = st.text_input("Môn học / chủ đề", value=subject_default, max_chars=120)
+        type_col, access_col, class_col, status_col = st.columns(4)
+        resource_type = type_col.selectbox(
+            "Loại học liệu",
+            options=list(_RESOURCE_TYPE_LABELS),
+            index=list(_RESOURCE_TYPE_LABELS).index(resource_type_default),
+            format_func=lambda value: _RESOURCE_TYPE_LABELS[value],
+        )
+        access_type = access_col.selectbox(
+            "Quyền truy cập",
+            options=list(_ACCESS_TYPE_LABELS),
+            index=list(_ACCESS_TYPE_LABELS).index(access_default),
+            format_func=lambda value: _ACCESS_TYPE_LABELS[value],
+        )
+        class_id = class_col.selectbox(
+            "Phạm vi lớp",
+            options=classes,
+            index=classes.index(class_default) if class_default in classes else 0,
+            format_func=lambda value: (
+                "Mọi sinh viên"
+                if value is None
+                else class_labels.get(int(value), "Lớp không xác định")
+            ),
+        )
+        status = status_col.selectbox(
+            "Trạng thái",
+            options=list(_RESOURCE_STATUS_LABELS),
+            index=list(_RESOURCE_STATUS_LABELS).index(status_default),
+            format_func=lambda value: _RESOURCE_STATUS_LABELS[value],
+        )
+        xp_col, gp_col = st.columns(2)
+        required_xp = xp_col.number_input(
+            "Ngưỡng XP",
+            min_value=0,
+            max_value=1_000_000_000,
+            value=int(existing["required_xp"]) if is_edit else 0,
+            step=10,
+            help="Đặt bằng 0 nếu học liệu không mở khóa bằng XP.",
+        )
+        gp_cost = gp_col.number_input(
+            "Giá GP",
+            min_value=0,
+            max_value=1_000_000_000,
+            value=int(existing["gp_cost"]) if is_edit else 0,
+            step=5,
+            help="Đặt bằng 0 nếu học liệu không mở khóa bằng GP.",
+        )
+        uploaded_file = st.file_uploader(
+            (
+                "Thay tệp (để trống để giữ tệp hiện tại)"
+                if is_edit
+                else "Tệp học liệu (tối đa 20 MB)"
+            ),
+            type=["pdf", "docx", "pptx", "xlsx", "png", "jpg", "jpeg", "webp"],
+            max_upload_size=20,
+            key=f"{prefix}_file",
+        )
+        submitted = st.form_submit_button(
+            "Lưu thay đổi" if is_edit else "Tải học liệu lên",
+            type="primary",
+        )
+    if not submitted:
+        return
+    file_name = uploaded_file.name if uploaded_file else None
+    mime_type = uploaded_file.type if uploaded_file else None
+    file_data = uploaded_file.getvalue() if uploaded_file else None
+    xp_requirement = int(required_xp) if access_type == "xp" else 0
+    gp_price = int(gp_cost) if access_type == "gp" else 0
+    try:
+        if is_edit:
+            knowledge_service.update_resource(
+                actor_id,
+                int(existing["id"]),
+                title,
+                description,
+                subject,
+                resource_type,
+                access_type,
+                xp_requirement,
+                gp_price,
+                class_id,
+                status,
+                file_name,
+                mime_type,
+                file_data,
+            )
+        else:
+            if uploaded_file is None:
+                raise ValueError("Chọn tệp học liệu trước khi tải lên.")
+            knowledge_service.create_resource(
+                actor_id,
+                title,
+                description,
+                subject,
+                resource_type,
+                uploaded_file.name,
+                uploaded_file.type,
+                uploaded_file.getvalue(),
+                access_type,
+                xp_requirement,
+                gp_price,
+                class_id,
+                status,
+            )
+    except (LookupError, PermissionError, ValueError, sqlite3.IntegrityError) as error:
+        _handle_knowledge_error(error)
+    else:
+        _notify("Đã lưu thông tin học liệu.")
+
+
+def _render_resource_filters(actor_id: int, role: str) -> list[sqlite3.Row]:
+    prefix = f"knowledge_filter_{role}_{actor_id}"
+    search_col, subject_col, type_col, access_col = st.columns(4)
+    search = search_col.text_input("Tìm kiếm học liệu", key=f"{prefix}_search")
+    subject = subject_col.text_input("Lọc theo môn học / chủ đề", key=f"{prefix}_subject")
+    resource_type = type_col.selectbox(
+        "Loại tài liệu",
+        options=["all", *_RESOURCE_TYPE_LABELS],
+        format_func=lambda value: (
+            "Tất cả loại" if value == "all" else _RESOURCE_TYPE_LABELS[value]
+        ),
+        key=f"{prefix}_type",
+    )
+    access_type = access_col.selectbox(
+        "Quyền truy cập",
+        options=["all", *_ACCESS_TYPE_LABELS],
+        format_func=lambda value: (
+            "Tất cả quyền" if value == "all" else _ACCESS_TYPE_LABELS[value]
+        ),
+        key=f"{prefix}_access",
+    )
+    uploader = st.text_input("Người đăng", key=f"{prefix}_uploader")
+    status = "all"
+    if role in {"administrator", "teacher"}:
+        status = st.selectbox(
+            "Trạng thái học liệu",
+            options=["all", *_RESOURCE_STATUS_LABELS],
+            format_func=lambda value: (
+                "Tất cả trạng thái"
+                if value == "all"
+                else _RESOURCE_STATUS_LABELS[value]
+            ),
+            key=f"{prefix}_status",
+        )
+    try:
+        return knowledge_service.list_resources(
+            actor_id,
+            search=search,
+            subject=subject,
+            resource_type="" if resource_type == "all" else resource_type,
+            uploader=uploader,
+            access_type="" if access_type == "all" else access_type,
+            status=status,
+        )
+    except (LookupError, PermissionError, ValueError) as error:
+        _handle_knowledge_error(error)
+        return []
+
+
+@st.dialog("Xác nhận mở khóa học liệu")
+def _confirm_resource_unlock(
+    student_id: int, resource_id: int, title: str
+) -> None:
+    try:
+        status = knowledge_service.get_resource_access_status(
+            student_id, resource_id
+        )
+    except (LookupError, PermissionError, ValueError) as error:
+        _handle_knowledge_error(error)
+        return
+    st.write(f"**{title}**")
+    st.caption(
+        f"Giá mở khóa: {status['gp_cost']} GP · "
+        f"Số dư hiện tại: {status['total_gp']} GP"
+    )
+    if not status["can_unlock"]:
+        st.error("Bạn không đủ GP để mở khóa học liệu này.")
+        return
+    if st.button(
+        f"Xác nhận trừ {status['gp_cost']} GP",
+        type="primary",
+        key=f"knowledge_confirm_unlock_{resource_id}",
+    ):
+        try:
+            knowledge_service.unlock_resource(student_id, resource_id)
+        except (LookupError, PermissionError, ValueError) as error:
+            _handle_knowledge_error(error)
+        else:
+            st.session_state[f"knowledge_selected_{student_id}"] = resource_id
+            _notify("Đã mở khóa học liệu.")
+    if st.button("Hủy", key=f"knowledge_cancel_unlock_{resource_id}"):
+        st.rerun()
+
+
+def _select_resource(user_id: int, resource_id: int) -> None:
+    st.session_state[f"knowledge_selected_{user_id}"] = resource_id
+    st.rerun()
+
+
+def _render_resource_download(user_id: int, resource_id: int) -> None:
+    try:
+        download = knowledge_service.get_resource_download(user_id, resource_id)
+    except (LookupError, PermissionError, ValueError) as error:
+        st.warning(str(error))
+        st.session_state.pop(f"knowledge_selected_{user_id}", None)
+        return
+    st.download_button(
+        "Tải học liệu",
+        data=download["data"],
+        file_name=download["file_name"],
+        mime=download["mime_type"],
+        key=f"knowledge_download_{user_id}_{resource_id}",
+        on_click=knowledge_service.record_resource_download,
+        args=(user_id, resource_id),
+        width="stretch",
+    )
+
+
+def _render_resource_cards(
+    actor_id: int,
+    role: str,
+    resources: list[sqlite3.Row],
+) -> None:
+    if not resources:
+        st.info("Chưa có học liệu phù hợp với bộ lọc.")
+        return
+    selected_key = f"knowledge_selected_{actor_id}"
+    visible_ids = {int(resource["id"]) for resource in resources}
+    if st.session_state.get(selected_key) not in visible_ids:
+        st.session_state.pop(selected_key, None)
+
+    with st.grid("auto", min_column_width=300, gap="small"):
+        for resource in resources:
+            resource_id = int(resource["id"])
+            with st.container(border=True):
+                st.image(
+                    resource_art_path(str(resource["resource_type"])),
+                    alt=(
+                        "Ảnh bìa minh họa cho học liệu loại "
+                        f"{_RESOURCE_TYPE_LABELS[resource['resource_type']]}"
+                    ),
+                    width="stretch",
+                )
+                st.badge(
+                    _RESOURCE_TYPE_LABELS[resource["resource_type"]],
+                    icon=_RESOURCE_TYPE_ICONS.get(
+                        str(resource["resource_type"]),
+                        ":material/insert_drive_file:",
+                    ),
+                    color="blue",
+                )
+                st.badge(
+                    _ACCESS_TYPE_LABELS[resource["access_type"]],
+                    icon=_ACCESS_TYPE_ICONS[resource["access_type"]],
+                    color=_ACCESS_TYPE_COLORS[resource["access_type"]],
+                )
+                st.subheader(resource["title"])
+                st.write(resource["description"] or "Chưa có mô tả.")
+                class_scope = resource["class_name"] or "Mọi sinh viên"
+                st.caption(
+                    f"{_RESOURCE_TYPE_LABELS[resource['resource_type']]} · "
+                    f"{resource['subject'] or 'Chưa phân loại'} · "
+                    f"{_ACCESS_TYPE_LABELS[resource['access_type']]} · "
+                    f"{class_scope}"
+                )
+                st.caption(
+                    f"Người đăng: {resource['uploader_name']} · "
+                    f"{resource['original_filename']} · "
+                    f"{resource['file_size'] / (1024 * 1024):.2f} MB · "
+                    f"Đăng {resource['created_at']}"
+                )
+                if role in {"administrator", "teacher"}:
+                    st.caption(
+                        f"{_RESOURCE_STATUS_LABELS[resource['status']]} · "
+                        f"{resource['download_count']} lượt tải · "
+                        f"{resource['unlock_count']} lượt mở khóa"
+                    )
+                    if st.button(
+                        "Chọn để tải / xem trước",
+                        key=f"knowledge_select_{actor_id}_{resource_id}",
+                    ):
+                        _select_resource(actor_id, resource_id)
+                else:
+                    access_type = str(resource["access_type"])
+                    unlocked = bool(resource["is_unlocked"])
+                    can_unlock = unlocked or access_type == "free"
+                    if access_type == "xp":
+                        can_unlock = unlocked or (
+                            int(resource["viewer_total_xp"])
+                            >= int(resource["required_xp"])
+                        )
+                        st.caption(
+                            f"Cần {resource['required_xp']} XP · "
+                            f"Bạn có {resource['viewer_total_xp']} XP"
+                        )
+                    elif access_type == "gp":
+                        can_unlock = unlocked or (
+                            int(resource["viewer_total_gp"]) >= int(resource["gp_cost"])
+                        )
+                        st.caption(
+                            f"Giá {resource['gp_cost']} GP · "
+                            f"Bạn có {resource['viewer_total_gp']} GP"
+                        )
+                    elif not unlocked:
+                        st.caption("Không trừ XP hoặc GP.")
+                    if not can_unlock:
+                        st.button(
+                            "Chưa đủ điều kiện",
+                            key=f"knowledge_locked_{actor_id}_{resource_id}",
+                            disabled=True,
+                        )
+                    elif access_type == "gp" and not unlocked:
+                        if st.button(
+                            f"Mở khóa — {resource['gp_cost']} GP",
+                            key=f"knowledge_unlock_{actor_id}_{resource_id}",
+                            type="primary",
+                        ):
+                            _confirm_resource_unlock(
+                                actor_id, resource_id, str(resource["title"])
+                            )
+                    else:
+                        if unlocked:
+                            label = "Tải học liệu"
+                        elif access_type == "free":
+                            label = "Truy cập miễn phí"
+                        else:
+                            label = "Mở khóa bằng XP"
+                        if st.button(
+                            label,
+                            key=f"knowledge_unlock_{actor_id}_{resource_id}",
+                            type="primary",
+                        ):
+                            try:
+                                knowledge_service.unlock_resource(
+                                    actor_id, resource_id
+                                )
+                            except (LookupError, PermissionError, ValueError) as error:
+                                _handle_knowledge_error(error)
+                            else:
+                                _select_resource(actor_id, resource_id)
+
+    selected_id = st.session_state.get(selected_key)
+    if selected_id is not None:
+        st.subheader("Học liệu đã chọn")
+        _render_resource_download(actor_id, int(selected_id))
+
+
+def _render_student_resource_library(student_id: int) -> None:
+    profile = quest_service.get_player_profile(student_id)
+    xp_col, gp_col = st.columns(2)
+    xp_col.metric("XP tích lũy", f"{profile['total_xp']} XP", border=True)
+    gp_col.metric("Số dư", f"{profile['total_gp']} GP", border=True)
+    st.caption(
+        "XP chỉ dùng để kiểm tra điều kiện và không bị trừ. GP chỉ được trừ "
+        "một lần sau khi xác nhận mở khóa."
+    )
+    render_mobile_tab_hint()
+    browse_tab, history_tab = st.tabs(["Khám phá học liệu", "Đã mở khóa"])
+    with browse_tab:
+        resources = _render_resource_filters(student_id, "student")
+        _render_resource_cards(student_id, "student", resources)
+    with history_tab:
+        history = knowledge_service.list_student_resource_unlocks(student_id)
+        if history:
+            st.dataframe(
+                [
+                    {
+                        "Học liệu": row["title"],
+                        "Chủ đề": row["subject"] or "Chưa phân loại",
+                        "Cách mở khóa": _ACCESS_TYPE_LABELS[row["unlock_method"]],
+                        "XP yêu cầu": row["required_xp"],
+                        "GP đã trả": row["gp_paid"],
+                        "Ngày mở khóa": row["unlocked_at"],
+                        "Trạng thái hiện tại": _RESOURCE_STATUS_LABELS[row["status"]],
+                    }
+                    for row in history
+                ],
+                alt="Lịch sử học liệu đã mở khóa",
+                hide_index=True,
+            )
+        else:
+            st.info("Bạn chưa mở khóa học liệu nào.")
+
+
+def _render_resource_management(actor_id: int, role: str) -> None:
+    _render_ai_status()
+    if role == "administrator":
+        stats = knowledge_service.get_resource_stats(actor_id)
+        columns = st.columns(4)
+        columns[0].metric("Tổng học liệu", stats["resource_count"])
+        columns[1].metric("Đã xuất bản", stats["published_count"])
+        columns[2].metric("Lượt mở khóa", stats["unlock_count"])
+        columns[3].metric("Lượt tải", stats["download_count"])
+    render_mobile_tab_hint()
+    library_tab, upload_tab, edit_tab = st.tabs(
+        ["Danh mục học liệu", "Tải học liệu", "Chỉnh sửa / kiểm duyệt"]
+    )
+    with library_tab:
+        resources = _render_resource_filters(actor_id, role)
+        _render_resource_cards(actor_id, role, resources)
+    with upload_tab:
+        st.caption(
+            "Tối đa 20 MB. Định dạng được kiểm tra bằng phần mở rộng, MIME và "
+            "nội dung thực tế; hệ thống hiện chưa quét mã độc."
+        )
+        _resource_form(actor_id)
+    with edit_tab:
+        resources = knowledge_service.list_resources(actor_id, status="all")
+        if not resources:
+            st.info("Chưa có học liệu để chỉnh sửa.")
+        else:
+            resource_by_id = {int(row["id"]): row for row in resources}
+            selected_id = st.selectbox(
+                "Chọn học liệu",
+                options=list(resource_by_id),
+                format_func=lambda value: (
+                    f"{resource_by_id[value]['title']} · "
+                    f"{_RESOURCE_STATUS_LABELS[resource_by_id[value]['status']]}"
+                ),
+                key=f"knowledge_edit_select_{actor_id}",
+            )
+            _resource_form(
+                actor_id,
+                existing=resource_by_id[selected_id],
+            )
+            if role == "administrator" and st.button(
+                "Xóa vĩnh viễn học liệu",
+                key=f"knowledge_delete_{selected_id}",
+            ):
+                try:
+                    knowledge_service.delete_resource(actor_id, selected_id)
+                except (LookupError, PermissionError, ValueError) as error:
+                    _handle_knowledge_error(error)
+                else:
+                    _notify("Đã xóa học liệu.")
+
+
 def render() -> None:
     _render_notice()
     user_id = st.session_state.get(auth_service.SESSION_USER_ID_KEY)
@@ -606,19 +1134,42 @@ def render() -> None:
         st.error("Vui lòng đăng nhập để mở Knowledge Store.")
         st.stop()
 
-    st.title("Knowledge Store", icon=":material/diamond:")
-    st.caption(
-        "Đổi GP nhận từ nhiệm vụ và trò chơi lấy phần thưởng; "
-        "số dư, kho đồ và giao dịch được lưu trong SQLite."
+    render_page_banner(
+        key="knowledge_store",
+        eyebrow="Thư viện tri thức",
+        title="Knowledge Store",
+        description=(
+            "Thư viện học liệu và Cửa hàng RPG là hai hệ thống riêng biệt; "
+            "mỗi hệ thống giữ quyền truy cập và giao dịch độc lập."
+        ),
+        image="knowledge_library_pixel.png",
+        image_alt="Thư viện pixel-art với các giá sách và quyển sách đang mở",
+        pixel_art=True,
     )
     role = user["role"]
     if role == "administrator":
-        _render_admin(int(user["id"]))
+        render_mobile_tab_hint()
+        library_tab, rpg_store_tab = st.tabs(
+            ["Thư viện học liệu", "Cửa hàng RPG"]
+        )
+        with library_tab:
+            _render_resource_management(int(user["id"]), role)
+        with rpg_store_tab:
+            _render_admin(int(user["id"]))
     elif role == "student":
         student_id = int(user["id"])
-        store_tab, inventory_tab, achievement_tab, history_tab = st.tabs(
-            ["Cửa hàng", "Kho đồ", "Huy hiệu", "Lịch sử"]
+        render_mobile_tab_hint()
+        library_tab, store_tab, inventory_tab, achievement_tab, history_tab = st.tabs(
+            [
+                "Thư viện học liệu",
+                "Cửa hàng RPG",
+                "Kho đồ",
+                "Huy hiệu",
+                "Lịch sử",
+            ]
         )
+        with library_tab:
+            _render_student_resource_library(student_id)
         with store_tab:
             _render_store(student_id)
         with inventory_tab:
@@ -647,7 +1198,14 @@ def render() -> None:
                     hide_index=True,
                 )
     elif role == "teacher":
-        _render_teacher_achievements(int(user["id"]))
+        render_mobile_tab_hint()
+        library_tab, achievements_tab = st.tabs(
+            ["Thư viện học liệu", "Thành tích lớp"]
+        )
+        with library_tab:
+            _render_resource_management(int(user["id"]), role)
+        with achievements_tab:
+            _render_teacher_achievements(int(user["id"]))
     else:
         st.info(
             "Knowledge Store dành cho Student, Administrator và Teacher xem "

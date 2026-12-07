@@ -49,9 +49,18 @@ class QuestSystemTests(unittest.TestCase):
         database.DATABASE_PATH = self.original_database_path
         self.temp_dir.cleanup()
 
-    @staticmethod
-    def _create_user(role: str, email: str, full_name: str) -> int:
-        return database.create_user(email, full_name, "test-password-hash", role)
+    def _create_user(self, role: str, email: str, full_name: str) -> int:
+        if not hasattr(self, "_admin_actor_id"):
+            administrator_id = database.create_first_administrator(
+                full_name, email, "test-password-hash"
+            )
+            if administrator_id is None:
+                raise RuntimeError("The test administrator could not be created.")
+            self._admin_actor_id = administrator_id
+            return administrator_id
+        return database.create_user(
+            self._admin_actor_id, email, full_name, "test-password-hash", role
+        )
 
     def _create_quest(self, **overrides) -> int:
         values = {

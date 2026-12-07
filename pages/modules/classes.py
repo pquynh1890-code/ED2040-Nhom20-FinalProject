@@ -6,6 +6,10 @@ import streamlit as st
 
 import auth_service
 import database
+from pages.modules.visual_components import (
+    render_page_banner,
+    render_section_header,
+)
 
 
 _STATUS_LABELS = {"open": "Đang mở", "closed": "Đã đóng"}
@@ -259,8 +263,36 @@ def _render_management(classroom: sqlite3.Row, actor_id: int) -> None:
 
 def _render_teacher(user: sqlite3.Row) -> None:
     teacher_id = int(user["id"])
-    st.title("Quản lý lớp học")
-    st.caption("Tạo lớp, theo dõi thành viên và quản lý thông tin giảng dạy.")
+    render_page_banner(
+        key="teacher_classes",
+        eyebrow="Quản lý giảng dạy",
+        title="Quản lý lớp học",
+        description="Tạo lớp, theo dõi thành viên và quản lý thông tin giảng dạy.",
+        image="academy_classroom_pixel.png",
+        image_alt="Lớp học pixel-art với bảng giảng dạy và bàn học",
+        pixel_art=True,
+    )
+
+    classes = database.list_teacher_classes(teacher_id)
+    with st.container(horizontal=True):
+        st.metric("Lớp phụ trách", len(classes), border=True)
+        st.metric(
+            "Lớp đang mở",
+            sum(classroom["status"] == "open" for classroom in classes),
+            border=True,
+        )
+        st.metric(
+            "Lượt thành viên",
+            sum(int(classroom["student_count"]) for classroom in classes),
+            border=True,
+        )
+    render_section_header(
+        key="teacher_class_roster",
+        eyebrow="Sổ lớp học",
+        title="Các lớp của tôi",
+        description="Theo dõi danh sách, sĩ số và trạng thái lớp học.",
+        icon=":material/class:",
+    )
 
     with st.expander("Tạo lớp học mới", expanded=False):
         with st.form("create_class_form", clear_on_submit=True):
@@ -301,7 +333,6 @@ def _render_teacher(user: sqlite3.Row) -> None:
             else:
                 _notify_success("Đã tạo lớp. Mã tham gia được sinh tự động.")
 
-    classes = database.list_teacher_classes(teacher_id)
     if not classes:
         st.info("Bạn chưa quản lý lớp nào. Tạo lớp đầu tiên để bắt đầu.")
         return
@@ -352,8 +383,17 @@ def _render_teacher(user: sqlite3.Row) -> None:
 
 def _render_student(user: sqlite3.Row) -> None:
     student_id = int(user["id"])
-    st.title("Lớp học của tôi")
-    st.caption("Tham gia lớp bằng mã do giáo viên cung cấp và theo dõi các thành viên.")
+    render_page_banner(
+        key="student_classes",
+        eyebrow="Cộng đồng học tập",
+        title="Lớp học của tôi",
+        description=(
+            "Tham gia lớp bằng mã do giáo viên cung cấp và theo dõi các thành viên."
+        ),
+        image="academy_classroom_pixel.png",
+        image_alt="Không gian lớp học nơi sinh viên tham gia hành trình học tập",
+        pixel_art=True,
+    )
 
     with st.form("join_class_form", clear_on_submit=True):
         join_code = st.text_input(
@@ -374,10 +414,24 @@ def _render_student(user: sqlite3.Row) -> None:
             _notify_success("Bạn đã tham gia lớp.")
 
     classes = database.list_student_classes(student_id)
+    with st.container(horizontal=True):
+        st.metric("Lớp đã tham gia", len(classes), border=True)
+        st.metric(
+            "Lớp đang mở",
+            sum(classroom["status"] == "open" for classroom in classes),
+            border=True,
+        )
     if not classes:
         st.info("Bạn chưa tham gia lớp nào.")
         return
 
+    render_section_header(
+        key="student_class_roster",
+        eyebrow="Cộng đồng học tập",
+        title="Danh sách lớp học",
+        description="Mở một lớp để xem thông tin và thành viên.",
+        icon=":material/groups:",
+    )
     _render_class_list(classes)
     selected_id = st.selectbox(
         "Chọn lớp để xem thông tin",
@@ -412,8 +466,15 @@ def _render_student(user: sqlite3.Row) -> None:
 
 def _render_administrator(user: sqlite3.Row) -> None:
     administrator_id = int(user["id"])
-    st.title("Quản lý tất cả lớp học")
-    st.caption("Tìm kiếm, kiểm tra sĩ số và xử lý lớp học trên toàn hệ thống.")
+    render_page_banner(
+        key="administrator_classes",
+        eyebrow="Giám sát hệ thống",
+        title="Quản lý tất cả lớp học",
+        description="Tìm kiếm, kiểm tra sĩ số và xử lý lớp học trên toàn hệ thống.",
+        image="admin_tower_pixel.png",
+        image_alt="Tháp quản trị EDUQUEST nhìn ra thành phố học tập",
+        pixel_art=True,
+    )
 
     filters = st.columns([2, 1])
     search = filters[0].text_input(
@@ -430,7 +491,18 @@ def _render_administrator(user: sqlite3.Row) -> None:
         search,
         _STATUS_FILTERS[status_label],
     )
-    st.metric("Số lớp phù hợp", len(classes))
+    with st.container(horizontal=True):
+        st.metric("Lớp phù hợp", len(classes), border=True)
+        st.metric(
+            "Đang mở",
+            sum(classroom["status"] == "open" for classroom in classes),
+            border=True,
+        )
+        st.metric(
+            "Lượt ghi danh",
+            sum(int(classroom["student_count"]) for classroom in classes),
+            border=True,
+        )
     if not classes:
         st.info("Không có lớp học phù hợp với bộ lọc.")
         return

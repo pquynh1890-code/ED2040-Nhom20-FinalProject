@@ -13,8 +13,14 @@ import streamlit as st
 
 import auth_service
 import character_ui
+from pages.modules import quiz_battle_art
 import quiz_bulk_import
 import quiz_service
+import quest_service
+from pages.modules.visual_components import (
+    render_mobile_tab_hint,
+    render_page_banner,
+)
 
 
 _MODE_LABELS = {
@@ -31,6 +37,10 @@ _GAME_DIFFICULTY_LABELS = {
     "easy": "Dễ",
     "medium": "Trung bình",
     "hard": "Khó",
+}
+_QUESTION_DIFFICULTY_LABELS = {
+    "all": "Mọi độ khó",
+    **_GAME_DIFFICULTY_LABELS,
 }
 _DELIVERY_LABELS = {
     "live": "Trận đấu trực tiếp",
@@ -112,17 +122,46 @@ def _quiz_window_state(quiz: dict[str, Any]) -> str:
     return "open"
 
 
-def _render_teacher_create(teacher_id: int) -> None:
-    classes = [
+def _render_teacher_create(
+    teacher_id: int, activity_organizer: bool = False
+) -> None:
+    classes = [] if activity_organizer else [
         row
         for row in quiz_service.list_teacher_classes(teacher_id)
         if row["status"] == "open"
     ]
+    events = (
+        [
+            row
+            for row in quest_service.list_events(teacher_id)
+            if row["status"] == "open" and row["can_manage_quests"]
+        ]
+        if activity_organizer
+        else []
+    )
     st.subheader("Tạo Quiz Battle hoặc trò chơi học tập")
-    if not classes:
-        st.info("Bạn cần có ít nhất một lớp đang mở để giao trò chơi.")
+    if not classes and not events:
+        st.info(
+            "Cần có lớp đang mở để giao trò chơi."
+            if not activity_organizer
+            else "Bạn cần sự kiện đang mở được cấp quyền quản lý trò chơi."
+        )
         return
     class_by_id = {int(row["id"]): row for row in classes}
+    event_by_id = {int(row["id"]): row for row in events}
+    event_id = None
+    selected_event = None
+    if activity_organizer:
+        event_id = st.selectbox(
+            "Sự kiện",
+            options=list(event_by_id),
+            format_func=lambda value: (
+                f"{event_by_id[value]['title']} · "
+                f"{event_by_id[value]['participant_count']} người tham gia"
+            ),
+            key="quiz_battle_create_event_id",
+        )
+        selected_event = event_by_id[event_id]
     now = datetime.now(timezone.utc)
     start_default = now + timedelta(minutes=5)
     close_default = now + timedelta(days=7)
@@ -133,10 +172,19 @@ def _render_teacher_create(teacher_id: int) -> None:
         key="quiz_battle_create_game_type",
     )
     game_difficulty = "medium"
-    if game_type != "quiz_battle":
+    question_difficulty = "all"
+    if game_type == "quiz_battle":
+        question_difficulty = st.selectbox(
+            "Độ khó câu hỏi",
+            options=list(_QUESTION_DIFFICULTY_LABELS),
+            format_func=lambda value: _QUESTION_DIFFICULTY_LABELS[value],
+            key="quiz_battle_create_question_difficulty",
+        )
+    else:
         game_difficulty = st.selectbox(
             "Độ khó",
             options=list(_GAME_DIFFICULTY_LABELS),
+            index=1,
             format_func=lambda value: _GAME_DIFFICULTY_LABELS[value],
             help="Chỉ dùng câu hỏi có cùng độ khó đã lưu trong bộ câu hỏi.",
             key="quiz_battle_create_game_difficulty",
@@ -144,21 +192,21 @@ def _render_teacher_create(teacher_id: int) -> None:
     with st.form("quiz_battle_create_form"):
         title = st.text_input("Tên trò chơi hoặc bài kiểm tra", max_chars=120)
         description = st.text_area("Mô tả", max_chars=3000)
-        class_ids = st.multiselect(
-            "Lớp tham gia",
-            options=list(class_by_id),
-            format_func=lambda value: (
-                f"{class_by_id[value]['name']} · "
-                f"{class_by_id[value]['class_code'] or 'Chưa có mã'}"
-            ),
+        class_ids = (
+            []
+            if activity_organizer
+            else st.multiselect(
+                "Lớp tham gia",
+                options=list(class_by_id),
+                format_func=lambda value: (
+                    f"{class_by_id[value]['name']} · "
+                    f"{class_by_id[value]['class_code'] or 'Chưa có mã'}"
+                ),
+            )
         )
         st.caption("Thời gian mở và đóng bên dưới được nhập theo UTC.")
         if game_type == "quiz_battle":
-            mode = st.selectbox(
-                "Chế độ chơi",
-                list(_MODE_LABELS),
-                format_func=lambda value: _MODE_LABELS[value],
-            )
+            mode = "arena"
             delivery_mode = st.selectbox(
                 "Hình thức",
                 list(_DELIVERY_LABELS),
@@ -201,43 +249,41 @@ def _render_teacher_create(teacher_id: int) -> None:
                 value=30,
                 step=5,
             )
-            st.caption(
-                "Chia đội và máu Boss chỉ áp dụng cho chế độ Quiz Battle tương ứng."
-            )
-            first, second, third = st.columns(3)
-            team_assignment = first.selectbox(
-                "Cách chia đội",
-                ["random", "manual"],
-                format_func=lambda value: (
-                    "Ngẫu nhiên" if value == "random" else "Giáo viên phân đội"
-                ),
-            )
-            team_count = int(
-                second.number_input(
-                    "Số đội", min_value=2, max_value=8, value=2, step=1
-                )
-            )
-            boss_health = int(
-                third.number_input(
-                    "Máu Boss", min_value=1, max_value=100000, value=100, step=10
-                )
-            )
         else:
             seconds_per_question = 0
-            team_assignment = "none"
-            team_count = 2
-            boss_health = 0
             st.caption(
                 "Mỗi trò chơi có một đồng hồ chung. Dungeon Challenge có ba sinh lực; "
                 "Memory Match tính điểm theo độ chính xác và tốc độ."
             )
         xp_col, gp_col = st.columns(2)
         xp_reward = xp_col.number_input(
-            "XP tối đa", min_value=0, max_value=10000, value=100, step=10
+            "XP tối đa",
+            min_value=0,
+            max_value=10000,
+            value=(
+                100
+                if selected_event is None or selected_event["can_grant_rewards"]
+                else 0
+            ),
+            step=10,
+            disabled=selected_event is not None
+            and not selected_event["can_grant_rewards"],
         )
         gp_reward = gp_col.number_input(
-            "GP tối đa", min_value=0, max_value=10000, value=20, step=5
+            "GP tối đa",
+            min_value=0,
+            max_value=10000,
+            value=(
+                20
+                if selected_event is None or selected_event["can_grant_rewards"]
+                else 0
+            ),
+            step=5,
+            disabled=selected_event is not None
+            and not selected_event["can_grant_rewards"],
         )
+        if selected_event is not None and not selected_event["can_grant_rewards"]:
+            st.caption("Sự kiện chưa cấp quyền thưởng XP/GP; trò chơi sẽ không thưởng.")
         max_attempts = st.number_input(
             "Số lượt tối đa mỗi sinh viên",
             min_value=1,
@@ -269,11 +315,10 @@ def _render_teacher_create(teacher_id: int) -> None:
                 xp_reward=int(xp_reward),
                 gp_reward=int(gp_reward),
                 max_attempts=int(max_attempts),
-                team_assignment=team_assignment,
-                team_count=team_count,
-                boss_health=boss_health,
                 game_type=game_type,
                 game_difficulty=game_difficulty,
+                event_id=event_id,
+                question_difficulty=question_difficulty,
             )
         )
         if quiz_id is not None:
@@ -303,6 +348,7 @@ def _render_question_form(teacher_id: int, quiz: sqlite3.Row) -> None:
                 )
         return
 
+    render_mobile_tab_hint()
     single_tab, bulk_tab = st.tabs(
         ["Nhập từng câu", "Nhập câu hỏi hàng loạt"]
     )
@@ -395,7 +441,7 @@ def _bulk_question_errors(rows: list[dict[str, Any]]) -> list[list[str]]:
             number_values.append(None)
 
     errors_by_row = []
-    for row in rows:
+    for index, row in enumerate(rows):
         errors = quiz_bulk_import.validate_import_question(row)
         number = number_values[index]
         if number is None or number <= 0:
@@ -740,6 +786,11 @@ def _render_teacher_results(teacher_id: int, quizzes: list[sqlite3.Row]) -> None
                         if row["elapsed_ms"] is not None
                         else "—"
                     ),
+                    "Tốc độ trả lời TB": (
+                        f"{row['average_response_ms'] / 1000:.1f} giây"
+                        if row["average_response_ms"] is not None
+                        else "—"
+                    ),
                     "XP": row["xp_awarded"],
                     "GP": row["gp_awarded"],
                 }
@@ -810,16 +861,19 @@ def _render_teacher_results(teacher_id: int, quizzes: list[sqlite3.Row]) -> None
             )
 
 
-def _render_teacher(teacher_id: int) -> None:
+def _render_teacher(
+    teacher_id: int, activity_organizer: bool = False
+) -> None:
     quizzes = quiz_service.list_teacher_quizzes(teacher_id)
     notice = st.session_state.pop("quiz_battle_teacher_notice", None)
     if notice:
         st.success(notice)
+    render_mobile_tab_hint()
     create_tab, manage_tab, results_tab = st.tabs(
         ["Tạo trận", "Bộ câu hỏi và vận hành", "Kết quả"]
     )
     with create_tab:
-        _render_teacher_create(teacher_id)
+        _render_teacher_create(teacher_id, activity_organizer)
     with manage_tab:
         if not quizzes:
             st.info("Tạo bản nháp đầu tiên để bắt đầu.")
@@ -836,16 +890,52 @@ def _render_teacher(teacher_id: int) -> None:
                 key="quiz_teacher_manage_selection",
             )
             quiz = quiz_by_id[selected_id]
+            difficulty_label = (
+                _QUESTION_DIFFICULTY_LABELS.get(
+                    quiz["question_difficulty"], "Mọi độ khó"
+                )
+                if quiz["game_type"] == "quiz_battle"
+                else _GAME_DIFFICULTY_LABELS.get(
+                    quiz["game_difficulty"], "Trung bình"
+                )
+            )
             with st.container(border=True):
                 st.markdown(f"**Mã phòng:** `{quiz['join_code']}`")
                 st.caption(
                     f"{_GAME_TYPE_LABELS.get(quiz['game_type'], 'Game')} · "
-                    f"{_GAME_DIFFICULTY_LABELS.get(quiz['game_difficulty'], 'Trung bình')} · "
+                    f"{difficulty_label} · "
                     f"{_MODE_LABELS[quiz['mode']]} · "
                     f"{quiz['class_names'] or 'Lớp đã chọn'} · "
                     f"{quiz['attempt_count']} lượt tham gia"
                 )
             _render_question_form(teacher_id, quiz)
+            preview = _handle(
+                lambda: quiz_service.get_quiz_publish_preview(
+                    teacher_id, selected_id
+                )
+            )
+            if preview is not None:
+                preview_columns = st.columns(3)
+                preview_columns[0].metric(
+                    "Câu đã lưu", preview["saved_question_count"]
+                )
+                preview_columns[1].metric(
+                    "Câu đủ điều kiện", preview["eligible_question_count"]
+                )
+                preview_columns[2].metric(
+                    "Câu cần chơi", preview["required_question_count"]
+                )
+                if quiz["game_type"] == "memory_match":
+                    st.caption(
+                        f"Bản xem trước: {preview['memory_pair_count']} cặp thẻ "
+                        f"từ {preview['selected_question_count']} câu đã chọn. "
+                        "Câu Nối cặp tạo thẻ trực tiếp; không cần câu trắc nghiệm."
+                    )
+                if not preview["questions_ready"]:
+                    st.warning(
+                        "Bộ câu hỏi chưa đủ số câu đúng độ khó hoặc vượt giới hạn "
+                        "30 cặp của Memory Match."
+                    )
             _render_manual_teams(teacher_id, quiz)
             if quiz["status"] == "draft":
                 if st.button(
@@ -871,6 +961,31 @@ def _render_teacher(teacher_id: int) -> None:
                         )
                         st.rerun()
             elif quiz["status"] == "published":
+                if st.button(
+                    (
+                        "Tiếp tục trò chơi"
+                        if quiz["is_paused"]
+                        else "Tạm dừng trò chơi"
+                    ),
+                    key=f"quiz_pause_{selected_id}",
+                    icon=(
+                        ":material/play_arrow:"
+                        if quiz["is_paused"]
+                        else ":material/pause:"
+                    ),
+                ):
+                    result = _handle(
+                        lambda: quiz_service.set_quiz_paused(
+                            teacher_id, selected_id, not quiz["is_paused"]
+                        )
+                    )
+                    if result is not None:
+                        st.session_state["quiz_battle_teacher_notice"] = (
+                            "Đã tiếp tục trò chơi."
+                            if quiz["is_paused"]
+                            else "Đã tạm dừng trò chơi và đóng băng đồng hồ của lượt đang chạy."
+                        )
+                        st.rerun()
                 if st.button(
                     (
                         "Đóng Quiz Battle"
@@ -951,6 +1066,15 @@ def render_attempt_result(student_id: int, attempt_id: int) -> None:
             "Thứ hạng",
             f"#{result['rank']}" + (f" · {result['team_name']}" if result["team_name"] else ""),
         )
+    accuracy_col, speed_col = st.columns(2)
+    accuracy_col.metric("Độ chính xác", f"{result['accuracy_rate']:.0%}")
+    average_response_ms = result["average_response_ms"]
+    speed_col.metric(
+        "Tốc độ trả lời trung bình",
+        f"{average_response_ms / 1000:.1f} giây"
+        if average_response_ms is not None
+        else "—",
+    )
     xp_col, gp_col = st.columns(2)
     xp_col.metric("XP nhận được", result["xp_awarded"])
     gp_col.metric("GP nhận được", result["gp_awarded"])
@@ -1047,7 +1171,12 @@ def render_attempt_result(student_id: int, attempt_id: int) -> None:
 
 
 @st.fragment(run_every="1s")
-def _render_active_attempt(student_id: int, attempt_id: int) -> None:
+def _render_active_attempt(
+    student_id: int,
+    attempt_id: int,
+    character: dict[str, Any],
+) -> None:
+
     view = _handle(lambda: quiz_service.get_attempt_view(student_id, attempt_id))
     if view is None:
         return
@@ -1055,6 +1184,50 @@ def _render_active_attempt(student_id: int, attempt_id: int) -> None:
     if view["status"] != "active":
         render_attempt_result(student_id, attempt_id)
         return
+    if view.get("is_paused"):
+        st.warning(
+            "Trò chơi đang tạm dừng. Lượt chơi và thời gian còn lại được giữ nguyên."
+        )
+        question_index = view.get("question_index")
+        question_total = view.get("question_total")
+        if isinstance(question_index, int) and isinstance(question_total, int):
+            st.progress(
+                question_index / max(1, question_total),
+                text=f"Đang tạm dừng · câu {question_index} / {question_total}",
+            )
+        remaining = view.get("question_seconds_remaining")
+        if isinstance(remaining, int):
+            st.metric("Thời gian còn lại", f"{remaining} giây")
+        if view.get("mode") == "boss" and view.get("boss_health"):
+            st.progress(
+                view["boss_current_health"] / view["boss_health"],
+                text=f"Máu Boss: {view['boss_current_health']} / {view['boss_health']}",
+            )
+        if view.get("game_type") == "dungeon_challenge":
+            health = view.get("player_health")
+            health_max = view.get("player_health_max")
+            monster_health = view.get("monster_health")
+            monster_health_max = view.get("monster_health_max")
+            if all(
+                isinstance(value, int)
+                for value in (health, health_max, monster_health, monster_health_max)
+            ):
+                player_column, monster_column = st.columns(2)
+                player_column.progress(
+                    health / max(1, health_max),
+                    text=f"Sinh lực {health} / {health_max}",
+                )
+                monster_column.progress(
+                    monster_health / max(1, monster_health_max),
+                    text=f"Quái vật {monster_health} / {monster_health_max}",
+                )
+        return
+    scene_png = quiz_battle_art.build_scene(character_ui.image_bytes(character))
+    st.image(
+        scene_png,
+        alt="Nhân vật của bạn đối đầu Slime trong đấu trường Quiz Battle",
+        width="stretch",
+    )
     st.caption(
         f"{_MODE_LABELS[view['mode']]} · Câu "
         f"{view['question_index']} / {view['question_total']}"
@@ -1064,6 +1237,25 @@ def _render_active_attempt(student_id: int, attempt_id: int) -> None:
             view["boss_current_health"] / view["boss_health"],
             text=f"Máu Boss: {view['boss_current_health']} / {view['boss_health']}",
         )
+    if view["mode"] == "team":
+        team_board = _handle(
+            lambda: quiz_service.list_leaderboard(student_id, view["quiz_id"])
+        )
+        if team_board:
+            st.markdown("**Bảng điểm đội · cập nhật theo câu trả lời**")
+            st.dataframe(
+                [
+                    {
+                        "Hạng": row["rank"],
+                        "Đội": row["name"],
+                        "Điểm hiện tại": row["score"],
+                        "Lượt hoàn thành": row["completed_attempts"],
+                    }
+                    for row in team_board
+                ],
+                alt="Điểm hiện tại của từng đội, bao gồm cả lượt chơi đang diễn ra",
+                hide_index=True,
+            )
     st.progress(
         view["question_index"] / max(1, view["question_total"]),
         text="Tiến độ câu hỏi",
@@ -1111,7 +1303,7 @@ def _render_student(student_id: int) -> None:
         if quiz["game_type"] == "quiz_battle"
     ]
     st.subheader("Quest board · Quiz Battle")
-    character_ui.render_student_summary(student_id, compact=True)
+    character = character = character_ui.render_student_summary(student_id, compact=True)
     with st.form("quiz_room_code_form"):
         room_code = st.text_input(
             "Mã phòng",
@@ -1159,7 +1351,14 @@ def _render_student(student_id: int) -> None:
             st.caption(f"Mã phòng: `{quiz['join_code']}`")
     active_attempt_id = quiz_service.get_active_attempt(student_id, selected_id)
     remembered_attempt = st.session_state.get("quiz_battle_attempt")
-    if (
+    if quiz["is_paused"]:
+        if active_attempt_id is not None:
+            _render_active_attempt(student_id, active_attempt_id, character)
+        else:
+            st.warning(
+                "Trò chơi đang tạm dừng. Lượt đang chơi được giữ nguyên và sẽ tiếp tục khi giáo viên mở lại."
+            )
+    elif (
         active_attempt_id is None
         and remembered_attempt
         and remembered_attempt["quiz_id"] == selected_id
@@ -1186,7 +1385,7 @@ def _render_student(student_id: int) -> None:
                 }
                 st.rerun()
     elif active_attempt_id is not None:
-        _render_active_attempt(student_id, active_attempt_id)
+        _render_active_attempt(student_id, active_attempt_id, character)
     elif quiz["status"] != "published":
         st.info("Trận đấu đã đóng và hiện không nhận lượt tham gia mới.")
     elif _quiz_window_state(quiz) == "upcoming":
@@ -1282,7 +1481,12 @@ def _render_administrator(administrator_id: int) -> None:
                 {
                     "Trò chơi": row["title"],
                     "Loại": _GAME_TYPE_LABELS.get(row["game_type"], "Game"),
-                    "Giáo viên": row["teacher_name"],
+                    "Người tạo": row["teacher_name"],
+                    "Vai trò": (
+                        "Activity Organizer"
+                        if row["owner_role"] == "activity_organizer"
+                        else "Teacher"
+                    ),
                     "Chế độ": _MODE_LABELS[row["mode"]],
                     "Trạng thái": _QUIZ_STATUS_LABELS[row["status"]],
                     "Câu hỏi": row["question_count"],
@@ -1404,14 +1608,25 @@ def _render_administrator(administrator_id: int) -> None:
 
 
 def render() -> None:
-    user = _require_user(("administrator", "teacher", "student"))
-    st.title("Quiz Battle · Đấu trường kiến thức")
-    st.caption(
-        "Trả lời, phối hợp đồng đội và chinh phục Boss; điểm số và phần thưởng "
-        "được xác nhận trực tiếp trong SQLite."
+    user = _require_user(
+        ("administrator", "teacher", "activity_organizer", "student")
+    )
+    render_page_banner(
+        key="quiz_battle",
+        eyebrow="Đấu trường tri thức",
+        title="Quiz Battle · Đấu trường kiến thức",
+        description=(
+            "Trả lời câu hỏi có tính giờ; điểm số và phần thưởng được xác nhận "
+            "trực tiếp trong SQLite."
+        ),
+        image="quiz_battle_arena.png",
+        image_alt="Đấu trường pixel-art nơi diễn ra Quiz Battle",
+        pixel_art=True,
     )
     if user["role"] == "teacher":
         _render_teacher(int(user["id"]))
+    elif user["role"] == "activity_organizer":
+        _render_teacher(int(user["id"]), activity_organizer=True)
     elif user["role"] == "student":
         _render_student(int(user["id"]))
     else:

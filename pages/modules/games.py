@@ -11,6 +11,11 @@ import character_ui
 import quiz_service
 import quest_service
 from pages.modules import quiz_battle
+from pages.modules.visual_components import (
+    game_art_path,
+    render_page_banner,
+    render_section_header,
+)
 
 
 _GAME_CATEGORIES = (
@@ -88,6 +93,15 @@ def _render_active_game(student_id: int, attempt_id: int, game_type: str) -> Non
             quiz_battle.render_attempt_result(student_id, attempt_id)
             return
 
+        if view.get("is_paused"):
+            st.warning(
+                "Memory Match đang tạm dừng. Bàn chơi và thời gian còn lại được giữ nguyên."
+            )
+        st.image(
+            game_art_path("memory_match"),
+            alt="Bàn ghép thẻ trong căn phòng ký ức",
+            width="stretch",
+        )
         st.subheader("Memory Match · tìm các cặp ghi nhớ")
         st.caption(
             "Lật hai thẻ mỗi lượt. Các thẻ đã ghép đúng sẽ được giữ mở; "
@@ -130,6 +144,7 @@ def _render_active_game(student_id: int, attempt_id: int, game_type: str) -> Non
                     key=f"memory_{attempt_id}_{card['id']}",
                     width="stretch",
                     wrap=True,
+                    disabled=bool(view.get("is_paused")),
                 ):
                     result = _handle(
                         lambda card_id=card["id"]: quiz_service.flip_memory_card(
@@ -147,22 +162,64 @@ def _render_active_game(student_id: int, attempt_id: int, game_type: str) -> Non
         quiz_battle.render_attempt_result(student_id, attempt_id)
         return
 
+    if view.get("is_paused"):
+        st.image(
+            game_art_path("dungeon_challenge"),
+            alt="Hành lang pixel-art dẫn vào hầm ngục",
+            width="stretch",
+        )
+        st.subheader(view["title"])
+        st.warning(
+            "Dungeon Challenge đang tạm dừng. Sinh lực, tiến độ và thời gian còn lại được giữ nguyên."
+        )
+        question_index = view.get("question_index")
+        question_total = view.get("question_total")
+        if isinstance(question_index, int) and isinstance(question_total, int):
+            st.progress(
+                question_index / max(1, question_total),
+                text=f"Đang tạm dừng · câu {question_index} / {question_total}",
+            )
+        health = view.get("player_health")
+        health_max = view.get("player_health_max")
+        monster_health = view.get("monster_health")
+        monster_health_max = view.get("monster_health_max")
+        if all(
+            isinstance(value, int)
+            for value in (health, health_max, monster_health, monster_health_max)
+        ):
+            player_column, monster_column, timer_column = st.columns(3)
+            player_column.progress(
+                health / max(1, health_max),
+                text=f"Sinh lực {health} / {health_max}",
+            )
+            monster_column.progress(
+                monster_health / max(1, monster_health_max),
+                text=f"Quái vật {monster_health} / {monster_health_max}",
+            )
+            remaining = view.get("question_seconds_remaining")
+            if isinstance(remaining, int):
+                timer_column.metric("Thời gian", f"{remaining} giây")
+        return
+
+   
     st.subheader(view["title"])
     st.caption("Dungeon Challenge · trả lời đúng để tấn công quái vật.")
     st.progress(
-        view["question_index"] / max(1, view["question_total"]),
+        min(1.0, max(0.0, view["question_index"] / max(1, view["question_total"]))),
         text=f"Tiến độ: câu {view['question_index']} / {view['question_total']}",
     )
+
     health_col, monster_col, timer_col = st.columns(3)
     health_col.progress(
-        view["player_health"] / view["player_health_max"],
+        min(1.0, max(0.0, view["player_health"] / max(1, view["player_health_max"]))),
         text=f"Sinh lực {view['player_health']} / {view['player_health_max']}",
     )
     monster_col.progress(
-        view["monster_health"] / max(1, view["monster_health_max"]),
+        min(1.0, max(0.0, view["monster_health"] / max(1, view["monster_health_max"]))),
         text=f"Quái vật {view['monster_health']} / {view['monster_health_max']}",
     )
     timer_col.metric("Thời gian", f"{view['seconds_remaining']} giây")
+
     if view.get("last_feedback"):
         feedback = view["last_feedback"]
         if feedback["is_correct"]:
@@ -216,6 +273,16 @@ def _render_game_history(student_id: int, quiz_id: int) -> None:
                     if row["status"] != "active"
                     else "—"
                 ),
+                "Độ chính xác": (
+                    f"{row['correct_count'] / max(1, row['question_count']):.0%}"
+                    if row["status"] != "active"
+                    else "—"
+                ),
+                "Thời gian": (
+                    f"{row['elapsed_ms'] / 1000:.1f} giây"
+                    if row["elapsed_ms"] is not None
+                    else "—"
+                ),
                 "XP": row["xp_awarded"],
                 "GP": row["gp_awarded"],
                 "Bắt đầu": row["started_at"],
@@ -250,20 +317,36 @@ def _render_student_games(student_id: int) -> None:
     )
     game = game_by_id[selected_id]
     with st.container(border=True):
-        st.markdown(f"### {game['title']}")
-        st.write(game["description"] or "Giáo viên chưa thêm mô tả.")
-        st.caption(
-            f"{_GAME_LABELS[game['game_type']]} · {game['question_count']} câu · "
-            f"Độ khó {game['game_difficulty']} · "
-            f"Tối đa {game['duration_seconds']} giây"
+        art_column, details_column = st.columns([1, 1.8], gap="large")
+        art_column.image(
+            game_art_path(game["game_type"]),
+            alt=f"Ảnh bìa minh họa cho trò chơi {_GAME_LABELS[game['game_type']]}",
+            width="stretch",
         )
-        st.caption(
-            f"Mở: {game['starts_at']} · Đóng: {game['closes_at']} · "
-            f"Thưởng tối đa: {game['xp_reward']} XP / {game['gp_reward']} GP"
-        )
+        with details_column:
+            st.markdown(f"### {game['title']}")
+            st.write(game["description"] or "Giáo viên chưa thêm mô tả.")
+            st.caption(
+                f"{_GAME_LABELS[game['game_type']]} · {game['question_count']} câu · "
+                f"Độ khó {game['game_difficulty']} · "
+                f"Tối đa {game['duration_seconds']} giây"
+            )
+            st.caption(
+                f"Mở: {game['starts_at']} · Đóng: {game['closes_at']} · "
+                f"Thưởng tối đa: {game['xp_reward']} XP / {game['gp_reward']} GP"
+            )
 
     active_attempt_id = quiz_service.get_active_attempt(student_id, selected_id)
-    if active_attempt_id is not None:
+    if game["is_paused"]:
+        if active_attempt_id is not None:
+            _render_active_game(
+                student_id, active_attempt_id, game["game_type"]
+            )
+        else:
+            st.warning(
+                "Trò chơi đang tạm dừng. Lượt đang chơi được giữ nguyên và sẽ tiếp tục khi giáo viên mở lại."
+            )
+    elif active_attempt_id is not None:
         _render_active_game(
             student_id, active_attempt_id, game["game_type"]
         )
@@ -345,11 +428,21 @@ def _render_student_games(student_id: int) -> None:
         )
 
 
-def _render_teacher_games(teacher_id: int) -> None:
-    st.subheader("Công cụ giáo viên")
+def _render_teacher_games(
+    teacher_id: int, activity_organizer: bool = False
+) -> None:
+    st.subheader(
+        "Công cụ tổ chức sự kiện" if activity_organizer else "Công cụ giáo viên"
+    )
     st.write(
-        "Tạo lớp học, soạn câu hỏi riêng hoặc nhập hàng loạt, rồi giao trò chơi "
-        "cho các lớp. Quyền sở hữu, thời gian, điểm và XP/GP được kiểm tra phía máy chủ."
+        (
+            "Tạo trò chơi từ ngân hàng câu hỏi và giao cho sự kiện của bạn. "
+            "Quyền quản lý, danh sách thành viên và XP/GP tuân theo quyền sự kiện."
+            if activity_organizer
+            else "Tạo lớp học, soạn câu hỏi riêng hoặc nhập hàng loạt, rồi giao trò chơi "
+            "cho các lớp. Quyền sở hữu, thời gian, điểm và XP/GP được kiểm tra ở tầng "
+            "xử lý dữ liệu."
+        )
     )
     _render_page_link(
         "quiz_battle",
@@ -363,7 +456,7 @@ def _render_teacher_games(teacher_id: int) -> None:
         if row["game_type"] != "quiz_battle"
     ]
     if not games:
-        st.info("Chưa có trò chơi. Tạo Memory Match hoặc Dungeon Challenge ở Quiz Battle.")
+        st.info("Chưa có trò chơi. Tạo trò chơi ở trang Quiz Battle.")
         return
 
     st.subheader("Trò chơi đã tạo")
@@ -372,7 +465,7 @@ def _render_teacher_games(teacher_id: int) -> None:
             {
                 "Tên trò chơi": row["title"],
                 "Loại": _GAME_LABELS.get(row["game_type"], row["game_type"]),
-                "Lớp": row["class_names"] or "—",
+                "Lớp / sự kiện": row["class_names"] or "—",
                 "Trạng thái": _STATUS_LABELS[row["status"]],
                 "Câu hỏi": row["saved_question_count"],
                 "Lượt chơi": row["attempt_count"],
@@ -422,6 +515,16 @@ def _render_teacher_games(teacher_id: int) -> None:
                     "Trạng thái": row["status"],
                     "Điểm": f"{row['score']} / {row['max_score']}",
                     "Đúng": f"{row['correct_count']} / {row['question_count']}",
+                    "Thời gian": (
+                        f"{row['elapsed_ms'] / 1000:.1f} giây"
+                        if row["elapsed_ms"] is not None
+                        else "—"
+                    ),
+                    "Tốc độ trả lời TB": (
+                        f"{row['average_response_ms'] / 1000:.1f} giây"
+                        if row["average_response_ms"] is not None
+                        else "—"
+                    ),
                     "XP": row["xp_awarded"],
                     "GP": row["gp_awarded"],
                 }
@@ -439,61 +542,119 @@ def render() -> None:
         st.error("Vui lòng đăng nhập để mở Game Center.")
         st.stop()
 
-    if user["role"] == "student":
-        quests = quest_service.list_student_quests(int(user["id"]))
-    elif user["role"] == "administrator":
-        quests = [
-            row
-            for row in quest_service.list_admin_quest_overview(int(user["id"]))
-            if row["is_active"]
-        ]
-    else:
-        quests = quest_service.list_creator_quests(int(user["id"]))
-    counts = {
-        kind: sum(1 for quest in quests if quest["quest_kind"] == kind)
-        for kind, _, _ in _GAME_CATEGORIES
-    }
+    with st.container(key="game_center"):
+        if user["role"] == "student":
+            quests = quest_service.list_student_quests(int(user["id"]))
+        elif user["role"] == "administrator":
+            quests = [
+                row
+                for row in quest_service.list_admin_quest_overview(int(user["id"]))
+                if row["is_active"]
+            ]
+        else:
+            quests = quest_service.list_creator_quests(int(user["id"]))
+        counts = {
+            kind: sum(1 for quest in quests if quest["quest_kind"] == kind)
+            for kind, _, _ in _GAME_CATEGORIES
+        }
 
-    st.title("Game Center · Trò chơi học tập", icon=":material/sports_esports:")
-    st.caption(
-        "Các lượt chơi, thời hạn, điểm số và phần thưởng được lưu trong SQLite; "
-        "sinh viên chỉ xem được trò chơi và kết quả thuộc phạm vi của mình."
-    )
-    if user["role"] == "student":
-        character_ui.render_student_summary(int(user["id"]), compact=True)
-        st.subheader("Trò chơi được giao")
-        _render_student_games(int(user["id"]))
-        _render_page_link(
-            "quiz_battle",
-            "Mở Quiz Battle",
-            ":material/quiz:",
+        render_page_banner(
+            key="game_center",
+            eyebrow="Đấu trường tri thức",
+            title="Game Center · Trò chơi học tập",
+            description=(
+                "Các lượt chơi, thời hạn, điểm số và phần thưởng được lưu trong SQLite; "
+                "sinh viên chỉ xem được trò chơi và kết quả thuộc phạm vi của mình."
+            ),
+            image="game_center_portals_pixel.png",
+            image_alt="Ba cổng pixel-art dẫn đến các trò chơi EDUQUEST",
+            pixel_art=True,
         )
-    elif user["role"] == "teacher":
-        _render_teacher_games(int(user["id"]))
-    elif user["role"] == "administrator":
-        st.write(
-            "Quản trị viên giám sát, đóng hoặc kiểm tra nội dung tại khu vực Quiz Battle."
+        render_section_header(
+            key="game_destinations",
+            eyebrow="Chọn hành trình",
+            title="Cánh cổng trò chơi",
+            description="Mỗi đấu trường giữ luật chơi, lượt tham gia và kết quả riêng.",
+            icon=":material/sports_esports:",
         )
-        _render_page_link(
-            "quiz_battle",
-            "Mở bảng giám sát trò chơi",
-            ":material/admin_panel_settings:",
-        )
-    else:
-        st.info(
-            "Activity Organizer quản lý các thử thách theo sự kiện trong Quest Board; "
-            "trò chơi theo lớp hiện do Teacher giao."
-        )
+        with st.grid("auto", min_column_width=190, gap="small"):
+            for game_type, name, icon, description, alt in (
+                (
+                    "quiz_battle",
+                    "Quiz Battle",
+                    ":material/quiz:",
+                    "Trắc nghiệm có tính giờ, điểm và xếp hạng.",
+                    "Tinh thể tri thức trong đấu trường Quiz Battle",
+                ),
+                (
+                    "memory_match",
+                    "Memory Match",
+                    ":material/grid_view:",
+                    "Ghép thẻ từ câu hỏi hoặc bộ nối cặp.",
+                    "Các thẻ rune cần ghép đôi trong căn phòng ký ức",
+                ),
+                (
+                    "dungeon_challenge",
+                    "Dungeon Challenge",
+                    ":material/explore:",
+                    "Vượt màn với ba sinh lực và phần thưởng.",
+                    "Hành lang đá dẫn vào Dungeon Challenge",
+                ),
+            ):
+                with st.container(
+                    key=f"game_destination_{game_type}",
+                    border=True,
+                    height="stretch",
+                ):
+                    st.image(
+                        game_art_path(game_type),
+                        alt=alt,
+                        width="stretch",
+                    )
+                    st.subheader(name, icon=icon)
+                    st.write(description)
 
-    st.subheader("Quest Board")
-    with st.grid("auto", min_column_width=200, gap="small"):
-        for kind, title, description in _GAME_CATEGORIES:
-            with st.container(border=True):
-                st.markdown(f"### {title}")
-                st.write(description)
-                st.metric("Nhiệm vụ khả dụng", counts[kind])
-    _render_page_link(
-        "quests",
-        "Mở Quest Board",
-        ":material/flag:",
-    )
+        if user["role"] == "student":
+            character_ui.render_student_summary(int(user["id"]), compact=True)
+            st.subheader("Trò chơi được giao")
+            _render_student_games(int(user["id"]))
+            _render_page_link(
+                "quiz_battle",
+                "Mở Quiz Battle",
+                ":material/quiz:",
+            )
+        elif user["role"] == "teacher":
+            _render_teacher_games(int(user["id"]))
+        elif user["role"] == "administrator":
+            st.write(
+                "Quản trị viên giám sát, đóng hoặc kiểm tra nội dung tại khu vực Quiz Battle."
+            )
+            _render_page_link(
+                "quiz_battle",
+                "Mở bảng giám sát trò chơi",
+                ":material/admin_panel_settings:",
+            )
+        else:
+            _render_teacher_games(
+                int(user["id"]),
+                activity_organizer=user["role"] == "activity_organizer",
+            )
+
+        render_section_header(
+            key="game_quest_board",
+            eyebrow="Nhiệm vụ học tập",
+            title="Quest Board",
+            description="Số nhiệm vụ hiện có trong phạm vi tài khoản của bạn.",
+            icon=":material/flag:",
+        )
+        with st.grid("auto", min_column_width=200, gap="small"):
+            for kind, title, description in _GAME_CATEGORIES:
+                with st.container(key=f"game_quest_kind_{kind}", border=True):
+                    st.markdown(f"### {title}")
+                    st.write(description)
+                    st.metric("Nhiệm vụ khả dụng", counts[kind])
+        _render_page_link(
+            "quests",
+            "Mở Quest Board",
+            ":material/flag:",
+        )

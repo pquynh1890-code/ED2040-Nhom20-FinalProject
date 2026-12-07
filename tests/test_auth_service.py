@@ -18,6 +18,14 @@ class AuthenticationServiceTests(unittest.TestCase):
         database.DATABASE_PATH = self.original_database_path
         self.temp_dir.cleanup()
 
+    def _create_admin(self, email: str = "admin@example.com") -> int:
+        administrator_id = database.create_first_administrator(
+            "TestAdmin", email, "test-password-hash"
+        )
+        if administrator_id is None:
+            raise RuntimeError("The test administrator could not be created.")
+        return administrator_id
+
     def test_student_registration_hashes_password_and_authenticates(self) -> None:
         user_id = auth_service.register_public_account(
             "student",
@@ -128,12 +136,7 @@ class AuthenticationServiceTests(unittest.TestCase):
                 (None, "pending"),
             )
 
-        administrator_id = database.create_user(
-            "admin@example.com",
-            "Admin",
-            auth_service.hash_password("a-secure-password"),
-            "administrator",
-        )
+        administrator_id = self._create_admin()
         with self.assertRaises(PermissionError):
             database.review_registration_request(
                 account_ids["teacher"],
@@ -141,7 +144,9 @@ class AuthenticationServiceTests(unittest.TestCase):
                 account_ids["teacher"],
             )
         with self.assertRaises(ValueError):
-            database.update_user_access(account_ids["teacher"], "teacher", True)
+            database.update_user_access(
+                administrator_id, account_ids["teacher"], "teacher", True
+            )
 
         database.review_registration_request(
             account_ids["teacher"],
@@ -171,12 +176,7 @@ class AuthenticationServiceTests(unittest.TestCase):
                 "phone_number": "0901234567",
             },
         )
-        administrator_id = database.create_user(
-            "admin@example.com",
-            "Admin",
-            auth_service.hash_password("a-secure-password"),
-            "administrator",
-        )
+        administrator_id = self._create_admin()
 
         database.review_registration_request(organizer_id, "reject", administrator_id)
 
@@ -251,7 +251,8 @@ class AuthenticationServiceTests(unittest.TestCase):
                 "faculty": "Khoa Công nghệ",
             },
         )
-        database.update_user_access(user_id, "student", False)
+        administrator_id = self._create_admin()
+        database.update_user_access(administrator_id, user_id, "student", False)
 
         self.assertIsNone(
             auth_service.authenticate_user("student@example.com", "a-secure-password")
@@ -259,8 +260,12 @@ class AuthenticationServiceTests(unittest.TestCase):
         self.assertIsNone(auth_service.get_current_user(user_id))
 
     def test_all_four_roles_are_supported_in_sqlite(self) -> None:
-        for index, role in enumerate(database.USER_ROLES):
+        administrator_id = self._create_admin()
+        for index, role in enumerate(
+            role for role in database.USER_ROLES if role != "administrator"
+        ):
             database.create_user(
+                administrator_id,
                 f"user{index}@example.com",
                 f"User {index}",
                 auth_service.hash_password("a-secure-password"),
@@ -273,15 +278,10 @@ class AuthenticationServiceTests(unittest.TestCase):
         )
 
     def test_last_active_administrator_cannot_be_removed(self) -> None:
-        admin_id = database.create_user(
-            "admin@example.com",
-            "Admin",
-            auth_service.hash_password("a-secure-password"),
-            "administrator",
-        )
+        admin_id = self._create_admin()
 
         with self.assertRaises(ValueError):
-            database.update_user_access(admin_id, "teacher", False)
+            database.update_user_access(admin_id, admin_id, "teacher", False)
 
         self.assertEqual(
             database.get_user_by_email("admin@example.com")["role"],
@@ -290,19 +290,75 @@ class AuthenticationServiceTests(unittest.TestCase):
         self.assertEqual(database.count_users(role="administrator", active_only=True), 1)
 
     def test_an_administrator_can_be_demoted_if_another_is_active(self) -> None:
-        admin_ids = [
-            database.create_user(
-                f"admin{index}@example.com",
-                f"Admin {index}",
-                auth_service.hash_password("a-secure-password"),
-                "administrator",
-            )
-            for index in range(2)
-        ]
+        first_admin_id = self._create_admin("admin0@example.com")
+        second_admin_id = database.create_user(
+            first_admin_id,
+            "admin1@example.com",
+            "Admin 1",
+            auth_service.hash_password("a-secure-password"),
+            "administrator",
+        )
 
-        database.update_user_access(admin_ids[0], "teacher", False)
+        database.update_user_access(
+            second_admin_id, first_admin_id, "teacher", False
+        )
 
         self.assertEqual(database.count_users(role="administrator", active_only=True), 1)
+
+    def test_account_management_writes_require_admin_and_rejections_are_atomic(self) -> None:
+        administrator_id = self._create_admin()
+        actors = {
+            role: database.create_user(
+                administrator_id,
+                f"{role}@example.com",
+                role.title(),
+                "test-password-hash",
+                role,
+            )
+            for role in ("teacher", "student", "activity_organizer")
+        }
+        target_id = database.create_user(
+            administrator_id,
+            "target@example.com",
+            "Target",
+            "test-password-hash",
+            "teacher",
+        )
+
+        for role, actor_id in actors.items():
+            count_before = database.count_users()
+            with self.assertRaises(PermissionError):
+                database.create_user(
+                    actor_id,
+                    f"unauthorized-{role}@example.com",
+                    "Unauthorized",
+                    "test-password-hash",
+                    "student",
+                )
+            self.assertEqual(database.count_users(), count_before)
+
+            target_before = database.get_user_by_email("target@example.com")
+            with self.assertRaises(PermissionError):
+                database.update_user_access(
+                    actor_id, target_id, "administrator", False
+                )
+            target_after = database.get_user_by_email("target@example.com")
+            self.assertEqual(target_after["role"], target_before["role"])
+            self.assertEqual(target_after["is_active"], target_before["is_active"])
+
+        managed_id = database.create_user(
+            administrator_id,
+            "managed@example.com",
+            "Managed",
+            "test-password-hash",
+            "teacher",
+        )
+        database.update_user_access(
+            administrator_id, managed_id, "student", False
+        )
+        managed = database.get_user_by_email("managed@example.com")
+        self.assertEqual(managed["role"], "student")
+        self.assertFalse(managed["is_active"])
 
     def test_first_administrator_is_hashed_and_can_log_in_only_once(self) -> None:
         user_id = auth_service.create_first_administrator(
@@ -345,11 +401,16 @@ class AuthenticationServiceTests(unittest.TestCase):
                 "short-name@example.com",
                 "a-secure-password",
             )
-        database.create_user(
-            "student@example.com",
-            "Student",
-            auth_service.hash_password("a-secure-password"),
+        auth_service.register_public_account(
             "student",
+            "student@example.com",
+            "a-secure-password",
+            "a-secure-password",
+            {
+                "full_name": "Student",
+                "student_number": "SV001",
+                "faculty": "Khoa Công nghệ",
+            },
         )
         with closing(database.get_connection()) as connection:
             with connection:

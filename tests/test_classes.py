@@ -13,6 +13,11 @@ class ClassManagementTests(unittest.TestCase):
         self.original_database_path = database.DATABASE_PATH
         database.DATABASE_PATH = Path(self.temp_dir.name) / "eduquest_classes.db"
         database.initialize_database()
+        self.administrator_id = self._create_user(
+            "administrator",
+            "admin@example.com",
+            "Administrator",
+        )
         self.teacher_id = self._create_user("teacher", "teacher@example.com", "Ms. Teacher")
         self.other_teacher_id = self._create_user(
             "teacher",
@@ -25,19 +30,23 @@ class ClassManagementTests(unittest.TestCase):
             "second@example.com",
             "Student Two",
         )
-        self.administrator_id = self._create_user(
-            "administrator",
-            "admin@example.com",
-            "Administrator",
-        )
 
     def tearDown(self) -> None:
         database.DATABASE_PATH = self.original_database_path
         self.temp_dir.cleanup()
 
-    @staticmethod
-    def _create_user(role: str, email: str, full_name: str) -> int:
-        return database.create_user(email, full_name, "test-password-hash", role)
+    def _create_user(self, role: str, email: str, full_name: str) -> int:
+        if not hasattr(self, "_admin_actor_id"):
+            administrator_id = database.create_first_administrator(
+                full_name, email, "test-password-hash"
+            )
+            if administrator_id is None:
+                raise RuntimeError("The test administrator could not be created.")
+            self._admin_actor_id = administrator_id
+            return administrator_id
+        return database.create_user(
+            self._admin_actor_id, email, full_name, "test-password-hash", role
+        )
 
     def _create_class(
         self,

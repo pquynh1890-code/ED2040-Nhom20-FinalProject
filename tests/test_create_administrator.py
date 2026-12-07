@@ -43,11 +43,10 @@ class CreateAdministratorScriptTests(unittest.TestCase):
 
     def test_script_does_not_prompt_or_create_when_admin_exists(self) -> None:
         database.initialize_database()
-        database.create_user(
-            "existing@example.com",
+        database.create_first_administrator(
             "Existing Administrator",
+            "existing@example.com",
             auth_service.hash_password("a-secure-password"),
-            "administrator",
         )
         stdout = io.StringIO()
         with (

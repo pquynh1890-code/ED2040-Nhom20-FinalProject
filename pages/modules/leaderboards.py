@@ -10,6 +10,7 @@ import auth_service
 import database
 import leaderboard_service
 import quest_service
+from pages.modules.visual_components import art_path, render_section_header
 
 
 _METRIC_OPTIONS = {
@@ -39,7 +40,7 @@ _ACHIEVEMENT_NAMES = {
     "game_50": "Bậc thầy đấu trường",
     "perfect_score": "Tri thức hoàn hảo",
     "dungeon_cleared": "Kẻ chinh phục hầm ngục",
-    "boss_slayer": "Thợ săn Boss",
+    "boss_slayer": "Thành tích trò chơi đặc biệt",
 }
 _TOP_TITLES = {1: "Quán quân", 2: "Á quân", 3: "Hạng ba"}
 _TOP_COLORS = {1: "yellow", 2: "gray", 3: "orange"}
@@ -59,24 +60,37 @@ def _format_score(score: int | float) -> str:
 def _render_top_three(rows: list[dict[str, Any]], metric_label: str) -> None:
     if not rows:
         return
-    with st.container(horizontal=True, gap="medium"):
-        for row in rows[:3]:
-            rank = int(row["rank"])
-            with st.container(border=True):
+    ranked = {int(row["rank"]): row for row in rows[:3]}
+    podium_columns = st.columns(
+        [1, 1.18, 1],
+        gap="medium",
+        vertical_alignment="bottom",
+    )
+    podium_order = (
+        (podium_columns[0], ranked.get(2)),
+        (podium_columns[1], ranked.get(1)),
+        (podium_columns[2], ranked.get(3)),
+    )
+    for column, row in podium_order:
+        if row is None:
+            continue
+        rank = int(row["rank"])
+        with column.container(key=f"podium_rank_{rank}"):
+            with st.container(key=f"podium_award_rank_{rank}"):
                 st.badge(
-                    f"Hạng {rank} · {_TOP_TITLES[rank]}",
+                    f"HẠNG {rank} · {_TOP_TITLES[rank]}",
                     icon=":material/trophy:",
                     color=_TOP_COLORS[rank],
                 )
-                st.subheader(row["name"])
-                st.metric(metric_label, _format_score(row["score"]))
-                details = []
-                if row["level"] is not None:
-                    details.append(f"Cấp {row['level']}")
-                if row["class_names"]:
-                    details.append(row["class_names"])
-                if details:
-                    st.caption(" · ".join(details))
+            st.subheader(row["name"])
+            st.metric(metric_label, _format_score(row["score"]))
+            details = []
+            if row["level"] is not None:
+                details.append(f"Cấp {row['level']}")
+            if row["class_names"]:
+                details.append(row["class_names"])
+            if details:
+                st.caption(" · ".join(details))
 
 
 def _render_profile(
@@ -163,11 +177,35 @@ def render() -> None:
         st.error("Bạn không có quyền truy cập trang này.")
         st.stop()
 
-    st.title("Leaderboard", icon=":material/trophy:")
-    st.caption(
-        "Thi đua theo XP, GP, nhiệm vụ, trò chơi và huy hiệu. "
-        "Điểm được đọc từ SQLite; bảng xếp hạng không tự cộng XP hoặc GP."
+    render_section_header(
+        key="leaderboard",
+        eyebrow="HALL OF FAME · ĐẠI SẢNH VINH DANH",
+        title="Leaderboard · Bảng xếp hạng",
+        description=(
+            "Thi đua theo XP, GP, nhiệm vụ, trò chơi và huy hiệu. "
+            "Điểm được đọc từ SQLite; bảng xếp hạng không tự cộng XP hoặc GP."
+        ),
+        icon=":material/trophy:",
     )
+    with st.container(key="hall_of_fame_art"):
+        image_column, copy_column = st.columns(
+            [1.1, 1.9],
+            gap="large",
+            vertical_alignment="center",
+        )
+        with image_column:
+            st.image(
+                art_path("hall_of_fame_pixel.png"),
+                width="stretch",
+                alt="Đại sảnh pixel-art với cúp và ba bục vinh danh",
+            )
+        with copy_column:
+            st.html('<div class="visual-kicker">VINH DANH NỖ LỰC</div>')
+            st.subheader("Thành tích được ghi nhận, không dựng sẵn")
+            st.caption(
+                "Chọn phạm vi, tiêu chí và thời gian để xem thứ hạng được tính "
+                "từ dữ liệu EDUQUEST."
+            )
 
     class_rows = _available_classes(role, user_id)
     event_rows: list[sqlite3.Row] = []
@@ -321,8 +359,11 @@ def render() -> None:
         for row in rows
         if not search or search in str(row["name"]).casefold()
     ]
+    remaining_rows = [
+        row for row in visible_rows if int(row["rank"]) > 3
+    ]
     table_rows = []
-    for row in visible_rows:
+    for row in remaining_rows:
         rank = int(row["rank"])
         record: dict[str, Any] = {
             "Hạng": rank,
@@ -344,11 +385,15 @@ def render() -> None:
                 }
             )
         table_rows.append(record)
-    st.dataframe(
-        table_rows,
-        alt=f"Bảng xếp hạng {metric_label} trong phạm vi {board['scope_label']}",
-        hide_index=True,
-    )
+    if table_rows:
+        st.subheader("Các vị trí tiếp theo")
+        st.dataframe(
+            table_rows,
+            alt=f"Bảng xếp hạng {metric_label} trong phạm vi {board['scope_label']}",
+            hide_index=True,
+        )
+    else:
+        st.caption("Không có thêm vị trí nào phù hợp với bộ lọc tìm kiếm.")
 
     if visible_rows:
         row_by_id = {int(row["user_id"]): row for row in visible_rows}

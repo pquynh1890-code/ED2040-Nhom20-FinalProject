@@ -10,6 +10,10 @@ import auth_service
 import character_service
 import character_ui
 import quest_service
+from pages.modules.visual_components import (
+    render_mobile_tab_hint,
+    render_section_header,
+)
 
 
 _UNLOCK_LABELS = {
@@ -129,8 +133,13 @@ def _render_notice() -> None:
 
 def _render_profile(character: dict[str, Any], full_name: str) -> None:
     image_col, stats_col = st.columns([1, 1.4])
-    with image_col:
-        character_ui.render_avatar(character, width=260, caption=full_name)
+    with image_col.container(key="character_profile_stage"):
+        character_ui.render_avatar(
+            character,
+            width=340,
+            caption=full_name,
+            stage=True,
+        )
     with stats_col:
         st.markdown(
             f"### {character_ui.player_title(character['level'])} · Cấp "
@@ -141,8 +150,8 @@ def _render_profile(character: dict[str, Any], full_name: str) -> None:
             text=f"{character['total_xp'] % 100} / 100 XP đến cấp tiếp theo",
         )
         xp_col, gp_col = st.columns(2)
-        xp_col.metric("Tổng kinh nghiệm", f"{character['total_xp']} XP")
-        gp_col.metric("Ví vàng", f"{character['total_gp']} GP")
+        xp_col.metric("Tổng kinh nghiệm", f"{character['total_xp']} XP", border=True)
+        gp_col.metric("Ví vàng", f"{character['total_gp']} GP", border=True)
         if character["badges"]:
             st.markdown("**Huy hiệu**")
             st.write(" · ".join(character["badges"]))
@@ -160,10 +169,15 @@ def _render_student_creator(user: sqlite3.Row) -> None:
     }
     st.session_state[state_key] = draft
 
-    st.title("Character Creator · Thiết kế nhân vật", icon=":material/person_edit:")
-    st.caption(
-        "Phối nhân vật chibi fantasy theo phong cách của bạn. Mọi thay đổi đều là "
-        "bản thử cho đến khi bạn chọn Lưu nhân vật."
+    render_section_header(
+        key="character_creator",
+        eyebrow="CHARACTER WORKSHOP · PHÒNG THỬ ĐỒ",
+        title="Thiết kế nhân vật",
+        description=(
+            "Phối nhân vật chibi fantasy theo phong cách của bạn. Mọi thay đổi đều "
+            "là bản thử cho đến khi bạn chọn Lưu nhân vật."
+        ),
+        icon=":material/person_edit:",
     )
     tabs_by_name = {
         "Cơ thể": ("skin",),
@@ -177,9 +191,9 @@ def _render_student_creator(user: sqlite3.Row) -> None:
         ),
     }
     st.session_state[state_key] = draft
-    preview_col, controls_col = st.columns([0.9, 1.6], gap="large")
+    preview_col, controls_col = st.columns([1.05, 1.7], gap="large")
     with preview_col:
-        with st.container(border=True):
+        with st.container(key="character_stage"):
             st.subheader("Phòng thử đồ")
             changed = draft != character["appearance"]
             status = "Bản phối chưa lưu" if changed else "Trang phục hiện tại"
@@ -187,7 +201,7 @@ def _render_student_creator(user: sqlite3.Row) -> None:
             st.session_state.setdefault(zoom_key, 100)
             character_ui.render_avatar(
                 character,
-                width=400,
+                width=460,
                 caption=status,
                 stage=True,
                 appearance=draft,
@@ -258,6 +272,7 @@ def _render_student_creator(user: sqlite3.Row) -> None:
             "sau đó vẫn có thể đổi từng món."
         )
         owned_ids = {item["id"] for item in character["items"] if item["owned"]}
+        st.subheader("Chọn nghề nghiệp")
         with st.grid("auto", min_column_width=145, gap="small"):
             for preset in _CLASS_PRESETS:
                 preview_appearance = dict(character["appearance"])
@@ -267,7 +282,7 @@ def _render_student_creator(user: sqlite3.Row) -> None:
                     draft.get(category) == item_id
                     for category, item_id in preset["appearance"].items()
                 )
-                with st.container(border=True):
+                with st.container(key=f"character_preset_card_{preset['id']}"):
                     st.image(
                         character_ui.image_bytes(character, preview_appearance),
                         width=120,
@@ -287,6 +302,7 @@ def _render_student_creator(user: sqlite3.Row) -> None:
                     )
                     if not preset_owned:
                         st.caption("Một hoặc nhiều món chưa thuộc tủ đồ.")
+        render_mobile_tab_hint()
         tab_containers = st.tabs(
             list(tabs_by_name),
             key="character_creator_tabs",
@@ -312,7 +328,9 @@ def _render_student_creator(user: sqlite3.Row) -> None:
                     )
                     with st.grid("auto", min_column_width=135, gap="small"):
                         for item in category_items:
-                            with st.container(border=True):
+                            with st.container(
+                                key=f"character_item_card_{category}_{item['id']}"
+                            ):
                                 st.image(
                                     character_ui.thumbnail_bytes(
                                         character, category, item
@@ -678,11 +696,17 @@ def render() -> None:
     if user["role"] == "student":
         _render_student_creator(user)
         return
-    st.title("Character Creator · Hồ sơ nhân vật")
-    st.caption(
-        "Nhân vật, cấp độ, XP, huy hiệu và trang phục được đồng bộ với tài khoản EDUQUEST."
+    render_section_header(
+        key="character_profile",
+        eyebrow="CHARACTER WORKSHOP · HỒ SƠ ANH HÙNG",
+        title="Nhân vật và trang bị",
+        description=(
+            "Nhân vật, cấp độ, XP, huy hiệu và trang phục được đồng bộ với tài khoản EDUQUEST."
+        ),
+        icon=":material/shield:",
     )
     if user["role"] == "administrator":
+        render_mobile_tab_hint()
         view_tab, catalog_tab = st.tabs(["Xem nhân vật", "Quản lý danh mục"])
         with view_tab:
             _render_viewer(user)

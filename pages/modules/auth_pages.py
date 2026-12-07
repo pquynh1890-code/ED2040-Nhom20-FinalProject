@@ -4,6 +4,7 @@ import streamlit as st
 
 import auth_service
 import database
+from pages.modules.visual_components import art_path
 
 
 def _auth_header(kicker: str, title: str, description: str) -> None:
@@ -13,68 +14,89 @@ def _auth_header(kicker: str, title: str, description: str) -> None:
 
 
 def render_login() -> None:
-    form_column = st.columns([1, 1.7, 1])[1]
-    with form_column:
-        _auth_header(
-            "✦ CHÀO MỪNG TRỞ LẠI ✦",
-            "Đăng nhập EDUQUEST",
-            "Tiếp tục hành trình học tập và khám phá của bạn.",
-        )
-        with st.form("eduquest_login_form", border=False):
-            email = st.text_input("Email", max_chars=254, key="login_email")
-            password = st.text_input(
-                "Mật khẩu",
-                type="password",
-                max_chars=auth_service.PASSWORD_MAX_LENGTH,
-                key="login_password",
+    with st.container(width="stretch", key="auth_login"):
+        art_column, form_column = st.columns([1, 1.15], gap="large")
+        with art_column:
+            with st.container(key="auth_art_login"):
+                st.image(
+                    art_path("login_gate_pixel.png"),
+                    alt="Cổng thành pixel-art mở lối vào EDUQUEST",
+                    width="stretch",
+                )
+            st.caption("Một thế giới học tập mới đang chờ bạn.")
+        with form_column:
+            _auth_header(
+                "CỔNG KHỞI HÀNH",
+                "Đăng nhập EDUQUEST",
+                "Tiếp tục hành trình học tập và khám phá của bạn.",
             )
-            submitted = st.form_submit_button(
-                "Đăng nhập",
-                type="primary",
-                width="stretch",
-            )
+            with st.form("eduquest_login_form", border=False):
+                email = st.text_input("Email", max_chars=254, key="login_email")
+                password = st.text_input(
+                    "Mật khẩu",
+                    type="password",
+                    max_chars=auth_service.PASSWORD_MAX_LENGTH,
+                    key="login_password",
+                )
+                submitted = st.form_submit_button(
+                    "Đăng nhập",
+                    type="primary",
+                    width="stretch",
+                )
 
-        if submitted:
-            user, account_status = auth_service.authenticate_user_with_status(
-                email,
-                password,
-            )
-            if user is None:
-                if account_status == "pending":
-                    st.info("Tài khoản đang chờ quản trị viên phê duyệt.")
-                elif account_status == "rejected":
-                    st.error("Yêu cầu đăng ký đã bị từ chối. Vui lòng liên hệ quản trị viên.")
+            if submitted:
+                user, account_status = auth_service.authenticate_user_with_status(
+                    email,
+                    password,
+                )
+                if user is None:
+                    if account_status == "pending":
+                        st.info("Tài khoản đang chờ quản trị viên phê duyệt.")
+                    elif account_status == "rejected":
+                        st.error("Yêu cầu đăng ký đã bị từ chối. Vui lòng liên hệ quản trị viên.")
+                    else:
+                        st.error("Email hoặc mật khẩu không chính xác.")
                 else:
-                    st.error("Email hoặc mật khẩu không chính xác.")
-            else:
-                st.session_state[auth_service.SESSION_USER_ID_KEY] = int(user["id"])
-                st.rerun()
+                    st.session_state[auth_service.SESSION_USER_ID_KEY] = int(user["id"])
+                    st.rerun()
 
-        st.caption("Chưa có tài khoản? Chọn “Đăng ký tài khoản” trong thanh điều hướng.")
+            st.caption("Chưa có tài khoản? Chọn “Đăng ký tài khoản” trong thanh điều hướng.")
 
 
 def render_registration() -> None:
-    form_column = st.columns([1, 1.7, 1])[1]
-    with form_column:
-        _auth_header(
-            "✦ BẮT ĐẦU HÀNH TRÌNH ✦",
-            "Đăng ký tài khoản",
-            "Chọn loại tài khoản phù hợp để bắt đầu hành trình EDUQUEST.",
-        )
+    with st.container(width="stretch", key="auth_registration"):
+        art_column, form_column = st.columns([1, 1.15], gap="large")
+        with art_column:
+            with st.container(key="auth_art_registration"):
+                st.image(
+                    art_path("registration_crest_pixel.png"),
+                    alt="Huy hiệu pixel-art chào đón thành viên EDUQUEST",
+                    width="stretch",
+                )
+            st.caption("Chọn vai trò và bắt đầu hành trình của bạn.")
+        with form_column:
+            _auth_header(
+                "GHI DANH VÀO HỌC VIỆN",
+                "Đăng ký tài khoản",
+                "Chọn loại tài khoản phù hợp để bắt đầu hành trình EDUQUEST.",
+            )
         registration_types = (
             (
                 "student",
-                "🎓 Sinh viên",
+                "Sinh viên",
+                ":material/school:",
                 "Tham gia lớp học và khám phá hành trình RPG.",
             ),
             (
                 "teacher",
-                "📚 Giáo viên",
+                "Giáo viên",
+                ":material/co_present:",
                 "Tổ chức lớp học và dẫn dắt hoạt động học tập.",
             ),
             (
                 "activity_organizer",
-                "✦ Đơn vị tổ chức",
+                "Đơn vị tổ chức",
+                ":material/event:",
                 "Kết nối cộng đồng qua sự kiện và thử thách.",
             ),
         )
@@ -84,7 +106,7 @@ def render_registration() -> None:
             st.session_state["registration_selected_role"] = selected_role
 
         st.subheader("Loại tài khoản")
-        for column, (role, label, description) in zip(
+        for column, (role, label, icon, description) in zip(
             st.columns(3),
             registration_types,
         ):
@@ -92,7 +114,7 @@ def render_registration() -> None:
                 border=True,
                 key=f"registration_card_{role}",
             ):
-                st.markdown(f"#### {label}")
+                st.subheader(label, icon=icon)
                 st.caption(description)
                 is_selected = selected_role == role
                 if st.button(

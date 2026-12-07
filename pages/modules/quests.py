@@ -9,6 +9,7 @@ import streamlit as st
 import auth_service
 import character_ui
 import quest_service
+from pages.modules.visual_components import art_path, render_section_header
 
 
 _TYPE_LABELS = {
@@ -37,6 +38,20 @@ _STATUS_LABELS = {
     "submitted": "Đã nộp",
     "completed": "Đã hoàn thành",
     "overdue": "Quá hạn",
+}
+_QUEST_STATUS_COLORS = {
+    "unaccepted": "gray",
+    "in_progress": "blue",
+    "submitted": "orange",
+    "completed": "green",
+    "overdue": "red",
+}
+_QUEST_KIND_ICONS = {
+    "daily": ":material/today:",
+    "weekly": ":material/date_range:",
+    "team": ":material/groups:",
+    "challenge": ":material/flag:",
+    "treasure": ":material/diamond:",
 }
 
 
@@ -530,10 +545,43 @@ def _render_student(actor: sqlite3.Row) -> None:
         if result is not None:
             _notify("Đã tham gia sự kiện.")
 
-    st.divider()
-    st.subheader("Quest Board")
+    st.subheader("Adventure Journal", icon=":material/menu_book:")
     character_ui.render_student_summary(int(actor["id"]), compact=True)
     quests = quest_service.list_student_quests(int(actor["id"]))
+    completed_count = sum(
+        quest["display_status"] == "completed" for quest in quests
+    )
+    active_count = sum(
+        quest["display_status"] in {"in_progress", "submitted", "overdue"}
+        for quest in quests
+    )
+    available_count = sum(
+        quest["display_status"] == "unaccepted" for quest in quests
+    )
+    with st.container(key="adventure_journal_overview"):
+        journal_art, journey_stats = st.columns(
+            [1.1, 1.5],
+            gap="large",
+            vertical_alignment="center",
+        )
+        with journal_art:
+            st.image(
+                art_path("adventure_journal_pixel.png"),
+                width="stretch",
+                alt="Nhật ký phiêu lưu mở trên bàn gỗ cùng bản đồ pixel-art",
+            )
+        with journey_stats:
+            st.html('<div class="visual-kicker">TIẾN TRÌNH CỦA BẠN</div>')
+            progress = completed_count / len(quests) if quests else 0
+            st.progress(
+                progress,
+                text=f"{completed_count} / {len(quests)} nhiệm vụ hoàn thành",
+            )
+            status_columns = st.columns(3)
+            status_columns[0].metric("Đang thực hiện", active_count)
+            status_columns[1].metric("Khả dụng", available_count)
+            status_columns[2].metric("Hoàn thành", completed_count)
+
     if not quests:
         st.info("Chưa có nhiệm vụ khả dụng. Hãy tham gia lớp học hoặc sự kiện bằng mã hợp lệ.")
         return
@@ -557,16 +605,35 @@ def _render_student(actor: sqlite3.Row) -> None:
     for quest in quests:
         if selected_kind != "Tất cả" and quest["quest_kind"] != selected_kind:
             continue
+
         if status_filter != "Tất cả" and quest["display_status"] != status_filter:
             continue
-        with st.container(border=True):
-            headline, reward = st.columns([4, 1])
-            headline.subheader(quest["title"])
-            reward.metric("Thưởng", f"{quest['xp_reward']} XP · {quest['gp_reward']} GP")
-            st.caption(
-                f"{_quest_meta(quest)} · "
-                f"Trạng thái: {_STATUS_LABELS[quest['display_status']]}"
+        with st.container(
+            key=f"quest_journal_entry_{quest['id']}_{quest['display_status']}"
+        ):
+            headline, reward = st.columns([3, 2])
+            headline.subheader(
+                quest["title"],
+                icon=_QUEST_KIND_ICONS.get(
+                    quest["quest_kind"], ":material/flag:"
+                ),
             )
+            with reward:
+                xp_reward, gp_reward = st.columns(2)
+                xp_reward.metric("XP", quest["xp_reward"])
+                gp_reward.metric("GP", quest["gp_reward"])
+            st.badge(
+                _STATUS_LABELS[quest["display_status"]],
+                icon=(
+                    ":material/check_circle:"
+                    if quest["display_status"] == "completed"
+                    else ":material/schedule:"
+                    if quest["display_status"] in {"submitted", "in_progress"}
+                    else ":material/flag:"
+                ),
+                color=_QUEST_STATUS_COLORS[quest["display_status"]],
+            )
+            st.caption(_quest_meta(quest))
             st.write(quest["description"])
             if quest["objectives"]:
                 st.markdown("**Mục tiêu:**")
@@ -713,9 +780,15 @@ def render() -> None:
         ("administrator", "teacher", "activity_organizer", "student")
     )
     _render_notice()
-    st.title("⚔️ Quest System · Bảng nhiệm vụ")
-    st.caption(
-        "Chinh phục thử thách, theo dõi tiến độ và nhận XP/GP sau khi kết quả được xác nhận."
+    render_section_header(
+        key="quest_board",
+        eyebrow="ADVENTURE JOURNAL · NHẬT KÝ PHIÊU LƯU",
+        title="Nhiệm vụ",
+        description=(
+            "Chinh phục thử thách, theo dõi tiến độ và nhận XP/GP sau khi kết quả "
+            "được xác nhận."
+        ),
+        icon=":material/menu_book:",
     )
     if actor["role"] == "administrator":
         _render_admin(actor)
